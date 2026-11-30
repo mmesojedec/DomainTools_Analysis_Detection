@@ -10,10 +10,19 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from core.anonymizers import answer_tables, exit_week_rows, neighbour_cidr, shared_exit, tor_context
+from core.anonymizers import (
+    ANONYMIZER_CATEGORIES,
+    NOT_ANONYMOUS,
+    TOR,
+    answer_tables,
+    exit_week_rows,
+    neighbour_cidr,
+    shared_exit,
+    tor_context,
+)
 from core.network_intel import explode_ip_events
 from integrations.vpndb import ip_history, lookup_ip
-from views import navigation
+from views import navigation, ui
 from views.common import chart
 
 FETCHED_KEY = "vpndb_fetched"   # {ip: {"verdict", "history", "error"}} fetched on demand from an IP card
@@ -71,11 +80,33 @@ def render_ip_card(row, key, ds=None):
         _tor(row, ds)
 
 
-def _verdict(row, key):
-    facts = [{"Field": name, "Value": _value(row, name)} for name in DETAIL_FIELDS]
-    st.dataframe([f for f in facts if f["Value"]], hide_index=True, width="stretch")
+def category_tone(category):
+    """Tor violet, another anonymizer (VPN, proxy, relay) orange, not anonymous green, not observed / checked neutral."""
+    if category == TOR:
+        return "special"
+    if category in ANONYMIZER_CATEGORIES:
+        return "warn"
+    return "good" if category == NOT_ANONYMOUS else "neutral"
+
+
+def verdict_card(row):
+    """VPNDB's verdict on one IP as a card: the category (coloured), provider and confidence on top, the shared-exit
+    warning, then every other filled field."""
+    category, tone = _value(row, "Category"), category_tone(row.get("Category"))
+    status = [(category, tone)] if category else []
+    if _value(row, "Confidence"):
+        status.append((f"Confidence: {_value(row, 'Confidence')}", "neutral"))
     if shared_exit(row):
-        st.caption("Shared exit: it identifies the service, not the actor; do not block it as an indicator on its own.")
+        status.append(("Shared exit", "info"))
+    lead = ("Shared exit: it identifies the service, not the actor; do not block it as an indicator on its own."
+            if shared_exit(row) else "")
+    rows = [(name, _value(row, name)) for name in DETAIL_FIELDS if name not in ("Category", "Confidence")]
+    return ui.card("VPNDB verdict", row.get("IP") or "", rows, tone=tone if category else None, status=status,
+                   lead=lead, empty="VPNDB has no verdict on this address in the run.")
+
+
+def _verdict(row, key):
+    ui.show(verdict_card(row))
     domains = [d for d in str(row.get("Domains") or "").split(", ") if d and d != row["IP"]]
     for i, domain in enumerate(domains[:5]):
         navigation.jump_button("profile", f"Profile of {domain}", {"profile_domain": domain},
@@ -121,9 +152,9 @@ def _history(ip, ds):
         return
     if isinstance(answer, dict):
         c1, c2, c3 = st.columns(3)
-        c1.metric("First week", str(answer.get("firstWeek") or "–"))
-        c2.metric("Last week", str(answer.get("lastWeek") or "–"))
-        c3.metric("Weeks with evidence", f"{len(weeks):,}")
+        ui.tile(c1, "First week", str(answer.get("firstWeek") or "–"))
+        ui.tile(c2, "Last week", str(answer.get("lastWeek") or "–"))
+        ui.tile(c3, "Weeks with evidence", f"{len(weeks):,}")
     if weeks.empty:
         st.caption("VPNDB holds no week of exit evidence for this address.")
     else:

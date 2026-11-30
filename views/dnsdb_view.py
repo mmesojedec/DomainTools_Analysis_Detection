@@ -16,7 +16,7 @@ from core.certsql import selected
 from core.persistence import load_settings
 from core.use_cases import PROFILES_SETTING, find_case
 from integrations.dnsdb import SEARCH_SOURCE, fetch_dnsdb_search
-from views import navigation
+from views import navigation, ui
 from views.analyze_selection import hunt_parent, render_analyze_selection
 from views.common import chart
 from views.query_layout import last_search_card, split, tiles
@@ -371,16 +371,16 @@ def _editor(state, table, frame):
 
 def _render_results(state):
     result, records = state["result"], state["records"]
-    st.subheader("Results", help="The search these results came from is under *Last search* above.")
+    ui.section("Results", help="The search these results came from is under *Last search* above.")
     if result.error:
         st.error(f"DNSDB: {result.error}" + (f" ({len(result.data):,} records before it)" if result.data else ""))
         if not result.data:
             return
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Records", f"{len(result.data or []):,}" + ("+" if result.truncated else ""))
-    c2.metric("Domains", f"{len(state['domains']):,}")
-    c3.metric("IPs", f"{len(state['ips']):,}")
-    c4.metric("Queries", "cached" if result.cached_at else "1")
+    ui.tile(c1, "Records", f"{len(result.data or []):,}" + ("+" if result.truncated else ""))
+    ui.tile(c2, "Domains", f"{len(state['domains']):,}")
+    ui.tile(c3, "IPs", f"{len(state['ips']):,}")
+    ui.tile(c4, "Queries", "cached" if result.cached_at else "1")
     if result.truncated:
         st.info(f"DNSDB stopped at the limit ({result.note or 'result limit reached'}): more records match. Narrow "
                 "the search (record type, time window, a tighter pattern) or raise *Records*.", icon=":material/info:")

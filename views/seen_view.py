@@ -10,7 +10,7 @@ from core.helpers import md_escape
 from core.persistence import load_all_runs
 from core.run_views import top_shared
 from core.seen import MIN_PARTIAL, RUN, normalize, search, summary
-from views import navigation
+from views import navigation, ui
 from views.common import chart
 from views.history_view import RECENT_PICK_KEY, _list_labels
 from views.sidebar import request_offline_load, start_hunt
@@ -25,10 +25,10 @@ SHOWN = ["Found in", "When", "Name", "Target list", "Domain", "Kind", "Value", "
 def _render_summary(frame):
     stats = summary(frame)
     columns = st.columns(4)
-    columns[0].metric("Runs", f"{stats['runs']:,}", help="Saved runs (dt_runs/) where it appears")
-    columns[1].metric("Datasets", f"{stats['datasets']:,}", help="Saved offline datasets where it appears")
-    columns[2].metric("Target lists", f"{stats['target_lists']:,}", help="Different investigations (target lists)")
-    columns[3].metric("Domains", f"{stats['domains']:,}", help="Analyzed domains it was seen with")
+    ui.tile(columns[0], "Runs", f"{stats['runs']:,}", help="Saved runs (dt_runs/) where it appears")
+    ui.tile(columns[1], "Datasets", f"{stats['datasets']:,}", help="Saved offline datasets where it appears")
+    ui.tile(columns[2], "Target lists", f"{stats['target_lists']:,}", help="Different investigations (target lists)")
+    ui.tile(columns[3], "Domains", f"{stats['domains']:,}", help="Analyzed domains it was seen with")
     if stats["first"] is not None and not pd.isna(stats["first"]):
         st.caption(f"First seen {stats['first']:%Y-%m-%d %H:%M} UTC · last seen {stats['last']:%Y-%m-%d %H:%M} UTC "
                    "(the oldest and newest run or dataset it appears in)")

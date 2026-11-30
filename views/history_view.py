@@ -48,7 +48,7 @@ from core.run_history import (
     snapshot_profiles,
 )
 from core.use_cases import find_case
-from views import navigation
+from views import navigation, ui
 from views.common import chart, metric, table
 from views.sidebar import (
     HISTORY_TAB_KEY,
@@ -124,9 +124,9 @@ def _render_run_details(key, runs, timezone):
         st.caption(LEGACY_NOTE)
     alerts, profiles = snapshot_alerts(snapshot), snapshot_profiles(snapshot)
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Alerts", len(alerts))
-    c2.metric("Domains with alerts", alerts["Domain"].nunique() if not alerts.empty else 0)
-    c3.metric("Max Unified Risk", "—" if profiles.empty else int(profiles["Unified Risk"].max()))
+    ui.tile(c1, "Alerts", len(alerts))
+    ui.tile(c2, "Domains with alerts", alerts["Domain"].nunique() if not alerts.empty else 0)
+    ui.tile(c3, "Max Unified Risk", "—" if profiles.empty else int(profiles["Unified Risk"].max()))
     metric(c4, "Window", snapshot.get("window") or "—")
     if snapshot.get("note"):
         st.info(f"**Note:** {snapshot['note']}")
@@ -179,12 +179,12 @@ def _render_comparison(key, runs, timezone):
     removed = int((diff["Change"] == "Removed").sum()) if not diff.empty else 0
     dif_changes = int(result.risk_changes["DIF Changed"].sum()) if not result.risk_changes.empty else 0
     m = st.columns(6)
-    m[0].metric("New alerts", len(result.new))
-    m[1].metric("Resolved alerts", len(result.resolved))
-    m[2].metric("Persisting", len(result.persisting))
-    m[3].metric("Artifacts added", added)
-    m[4].metric("Artifacts removed", removed)
-    m[5].metric("DIF changes", dif_changes)
+    ui.tile(m[0], "New alerts", len(result.new))
+    ui.tile(m[1], "Resolved alerts", len(result.resolved))
+    ui.tile(m[2], "Persisting", len(result.persisting))
+    ui.tile(m[3], "Artifacts added", added)
+    ui.tile(m[4], "Artifacts removed", removed)
+    ui.tile(m[5], "DIF changes", dif_changes)
 
     tabs = st.tabs(["New in B", "Resolved in B", "Persisting", "Infrastructure Changes", "Risk & DIF"])
     for tab, frame, empty in ((tabs[0], result.new, "No new detections."), (tabs[1], result.resolved, "Nothing was resolved."),
@@ -362,10 +362,10 @@ def _render_domain_history(current_key, timezone):
         result = compare_runs(history[-2][1], history[-1][1])
         st.markdown("##### Latest change for this domain (previous ➔ latest run)")
         c = st.columns(4)
-        c[0].metric("New", len(result.new))
-        c[1].metric("Resolved", len(result.resolved))
-        c[2].metric("Artifacts added", int((result.artifact_diff["Change"] == "Added").sum()) if not result.artifact_diff.empty else 0)
-        c[3].metric("Artifacts removed", int((result.artifact_diff["Change"] == "Removed").sum()) if not result.artifact_diff.empty else 0)
+        ui.tile(c[0], "New", len(result.new))
+        ui.tile(c[1], "Resolved", len(result.resolved))
+        ui.tile(c[2], "Artifacts added", int((result.artifact_diff["Change"] == "Added").sum()) if not result.artifact_diff.empty else 0)
+        ui.tile(c[3], "Artifacts removed", int((result.artifact_diff["Change"] == "Removed").sum()) if not result.artifact_diff.empty else 0)
         if not result.artifact_diff.empty:
             table(result.artifact_diff)
 
@@ -589,7 +589,7 @@ def _list_labels(all_runs):
 
 
 def render_run_history(current_key=None, timezone="UTC", current_run_id=None):
-    st.subheader("Compare & trends",
+    ui.section("Compare & trends",
                  help="Every analysis run is saved locally (dt_runs/). Browse past runs of a target list, compare any two, follow "
                       "trends, review one domain across all target lists and manage runs. Offline datasets have their "
                       "own page: Data → Saved datasets.")

@@ -22,6 +22,7 @@ from core.hunt_result import followed_values, norm
 from core.hunt_tree import hunt_members, hunt_root
 from core.persistence import load_all_runs, save_run_plan
 from core.triage import open_alerts
+from views import ui
 from views.hunt_actions import PIVOT_RESULTS_KEY, analyze_button, current_run_id, iris_button
 from views.indicator_view import show_indicator
 from views.pivot_view import dataset_pivots
@@ -126,7 +127,7 @@ def _render_set_aside(stopped):
 
 
 def render_suggested_hunt(ds, alerts, leads, steps, children):
-    st.subheader("Suggested hunt",
+    ui.section("Suggested hunt",
                  help="Ranked from what this run already knows: how few domains share each lead in Iris, which open "
                       "alerts name it, what kind of value it is (certificates, tracker codes and contact emails "
                       "rarely are shared by chance), and whether earlier investigations saw it. A ranking, not a "

@@ -14,7 +14,7 @@ import streamlit as st
 from core import bgp
 from integrations import ripestat
 from integrations.bgpdb import curl_command
-from views import navigation
+from views import navigation, ui
 from views.alert_tools import THREAT_TYPE_KEY
 from views.common import chart, selected_rows, selection_key
 
@@ -158,29 +158,27 @@ def render_bgp_page(ds):
                           "them. From BGPDB (an internal DomainTools service, about the last 30 days) or RIPEstat "
                           "(RIPE NCC's public data from the RIPE RIS route collectors, years of history): Settings → "
                           "Collection options → BGP routing.")
-    st.caption(TAGLINE)
     primary = getattr(ds, "bgp_source", "") or bgp.data_source(ds.bgp_raw)
     ds, source = source_view(ds, "bgp_page_source")
-    if not _empty(ds.bgp_origins):
-        st.caption(f":material/dns: Routing from **{source}**{NOTES.get(source, '')}"
-                   + (f". The alerts use {primary}." if source != primary else ""))
     if _empty(ds.bgp_origins):
+        st.caption(TAGLINE)
         st.info("No BGP routing in this run. Keep *Look up BGP routing of the hosting IPs* on (Settings → Collection "
                 "options) and analyze again. Routing comes from BGPDB when its host is set (Settings → API "
                 "credentials, or the bgpdbq tool's ~/.bgpdbq.conf; reachable on the DomainTools network or VPN), "
                 "otherwise from RIPEstat (public): Settings → Collection options → BGP routing.",
                 icon=":material/info:")
         if not _empty(getattr(ds, "resolution_routing", None)):
-            st.subheader("Resolved addresses")
+            ui.section("Resolved addresses")
             _resolved(ds)
         if not _empty(getattr(ds, "bgp_registration", None)):
-            st.subheader("Registration")
+            ui.section("Registration")
             _registration(ds)
         if not _empty(ds.bgp_raw):
             _responses(ds)
         return
     found = bgp.findings(ds.bgp_origins, ds.bgp_asns, ds.bgp_routes)
     ips = bgp.ip_table(ds.bgp_origins, ds.bgp_routes, found, ds.enrichment)
+    ui.show(hero(ds, found, source, primary), brief_card(ds, found, source))
     tabs = st.tabs(TABS, key=PAGE_TAB_KEY, on_change="rerun")
     navigation.scroll_to_tab()
     renders = (_overview, _routing_map, _timeline, _networks, _neighbours, _vpndb, _resolved, _registration,
@@ -208,12 +206,12 @@ def _resolved(ds):
                    "*Resolve the DNS tree* (or *Look up the routing*).")
         navigation.link("resolver", "Open DNS resolution", icon=":material/lan:")
         return
-    cols = st.columns(5)
-    cols[0].metric("Addresses", len(rows))
-    cols[1].metric("Origin networks", rows["Origin"].nunique())
-    cols[2].metric("Unauthorized", int((rows["Status"] == bgp.UNAUTHORIZED).sum()))
-    cols[3].metric(f"Seen by < {res.LOW_VISIBILITY} collectors", int((rows["Collectors"] < res.LOW_VISIBILITY).sum()))
-    cols[4].metric("Not looked up yet", len(pending))
+    unauthorized = int((rows["Status"] == bgp.UNAUTHORIZED).sum())
+    ui.show(ui.stats([ui.stat("Addresses", f"{len(rows):,}"), ui.stat("Origin networks", f"{rows['Origin'].nunique():,}"),
+                      ui.stat("Unauthorized", f"{unauthorized:,}", tone="bad" if unauthorized else None),
+                      ui.stat(f"Seen by < {res.LOW_VISIBILITY} collectors",
+                              f"{int((rows['Collectors'] < res.LOW_VISIBILITY).sum()):,}"),
+                      ui.stat("Not looked up yet", f"{len(pending):,}")]))
     picked = st.dataframe(rows, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                           key="bgp_resolved_table", column_config={
                               "Reached By": st.column_config.TextColumn(width="large"),
@@ -227,7 +225,7 @@ def _resolved(ds):
                        "text/csv", on_click="ignore", icon=":material/download:", key="bgp_resolved_csv")
 
 
-def brief(ds, found=None, limit=3):
+def brief(ds, found=None, limit=3, more="on the BGP page"):
     """
     The run's routing in a few plain sentences (Summary, DNS & Hosting): who announces the hosting, and the worst
     findings. [] without BGPDB data.
@@ -252,8 +250,15 @@ def brief(ds, found=None, limit=3):
         ranked = found.assign(_o=found["Finding"].map(order)).sort_values("_o")
         lines += [f"**{row['Finding']}** ({row['Domains']}): {row['Detail']}." for _, row in ranked.head(limit).iterrows()]
         if len(found) > limit:
-            lines.append(f"{len(found) - limit} more finding(s) on the BGP page.")
+            lines.append(f"{len(found) - limit} more finding(s) {more}.")
     return lines
+
+
+def brief_card(ds, found, source=""):
+    """The routing in a few sentences (brief), its edge in the worst finding's tone: the top of the BGP page (the
+    summary bar above it has the finding pills)."""
+    return ui.card("In brief", source, tone=finding_pills(found)[0][1],
+                   body=ui.bullets(brief(ds, found, more="in Findings on the Overview tab")))
 
 
 def render_bgp_line(ds):
@@ -263,10 +268,11 @@ def render_bgp_line(ds):
     found = bgp.findings(ds.bgp_origins, ds.bgp_asns, ds.bgp_routes)
     stats = bgp.summary(ds.bgp_origins, ds.bgp_asns, ds.bgp_routes, found)
     c_text, c_link = st.columns([4, 1.3], vertical_alignment="center")
-    c_text.markdown(f":material/hub: **BGP:** {stats['ips']:,} IP(s) in {stats['prefixes']:,} prefix(es), "
-                    f"{stats['origins']:,} origin network(s) " + badges(found))
+    pills = finding_pills(found)
+    ui.show(ui.card("BGP routing", f"{stats['ips']:,} IP(s) in {stats['prefixes']:,} prefix(es), "
+                                   f"{stats['origins']:,} origin network(s)", status=pills, tone=pills[0][1]),
+            container=c_text)
     navigation.link("bgp", label="BGP page", container=c_link)
-    st.divider()
 
 
 def alerts_button(key, container=None, label="BGP routing alerts with their evidence"):
@@ -286,25 +292,48 @@ def badges(found):
     return " ".join(parts)
 
 
+def finding_pills(found):
+    """[(text, tone)] for the findings, worst first (the badges() of the shared look)."""
+    if _empty(found):
+        return [("No routing finding", "good")]
+    order = {name: i for i, name in enumerate(bgp.FINDINGS)}
+    out = []
+    for finding, group in sorted(found.groupby("Finding"), key=lambda kv: order.get(kv[0], 99)):
+        worst = min(group["Severity"], key=lambda s: list(SEVERITY_BADGES).index(s) if s in SEVERITY_BADGES else 9)
+        out.append((f"{len(group)} {finding}", ui.tone_of(SEVERITY_BADGES.get(worst, "gray"))))
+    return out
+
+
+def hero(ds, found, source, primary):
+    """The page's summary bar: what the run's routing is, the source shown, the findings as pills."""
+    stats = bgp.summary(ds.bgp_origins, ds.bgp_asns, ds.bgp_routes, found)
+    title = (f"{stats['ips']:,} IP(s) in {stats['prefixes']:,} prefix(es), {stats['origins']:,} origin "
+             f"network(s)")
+    subtitle = f"Routing from {source}{NOTES.get(source, '')}" + (f". The alerts use {primary}." if source != primary
+                                                                  else "")
+    return ui.hero(title, subtitle, [(source, "info"), *finding_pills(found)], TAGLINE, note_label="What it answers",
+                   eyebrow="BGP routing", mono=False)
+
+
 # ---- Overview -------------------------------------------------------------------------------------------------------
 
 def _overview(ds, found, ips):
     stats = bgp.summary(ds.bgp_origins, ds.bgp_asns, ds.bgp_routes, found)
-    row = st.columns(5)
-    row[0].metric("IPs routed", f"{stats['ips']:,}", help="Hosting IPs BGPDB knows an announcement for")
-    row[1].metric("Prefixes", f"{stats['prefixes']:,}")
-    row[2].metric("Origin networks", f"{stats['origins']:,}")
-    row[3].metric("Upstream networks", f"{stats['upstreams']:,}", help="From the most-seen AS path of each prefix")
-    row[4].metric("Unauthorized announcements", f"{stats['unauthorized']:,}",
-                  help="Origins RPKI or IRR names as invalid for the prefix")
-    st.markdown(badges(found))
+    ui.show(ui.stats([
+        ui.stat("IPs routed", f"{stats['ips']:,}", help="Hosting IPs the routing source knows an announcement for"),
+        ui.stat("Prefixes", f"{stats['prefixes']:,}"),
+        ui.stat("Origin networks", f"{stats['origins']:,}"),
+        ui.stat("Upstream networks", f"{stats['upstreams']:,}", help="From the most-seen AS path of each prefix"),
+        ui.stat("Unauthorized", f"{stats['unauthorized']:,}", "announcements",
+                help="Origins RPKI or IRR names as invalid for the prefix", tone="bad" if stats["unauthorized"] else None)]))
     if not _empty(found):
+        ui.section("Findings", len(found))
         st.dataframe(found.drop(columns=["AS Name"]), hide_index=True, width="stretch",
                      column_config={"Detail": st.column_config.TextColumn(width="large"),
                                     "First Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm"),
                                     "Last Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm")})
         alerts_button("bgp_overview")
-    st.markdown("**Hosting IPs**", help="One row per IP: its most specific announced prefix and usual origin. "
+    ui.section("Hosting IPs", len(ips), help="One row per IP: its most specific announced prefix and usual origin. "
                                          "Origins > 1: other networks announced it too (see Origin timeline).")
     event = st.dataframe(ips, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                          key=selection_key("bgp_ips", ips["IP"]),
@@ -349,13 +378,15 @@ def iris_pivot(ds, key):
 
 
 def _ip_card(ds, ip):
+    from core import ip_profile as ipp
+    from views.ip_profile_view import open_button, routing_card
     origins = ds.bgp_origins[ds.bgp_origins["IP"] == ip]
     with st.container(border=True):
-        from views.ip_profile_view import open_button
-        open_button(ip, label="Open in IP profile", key=f"bgp_ip_profile::{ip}")
         main = bgp.main_origins(origins).iloc[0]
-        st.markdown(f"**{ip}** · {main['Prefix']} · {main['Origin']} {main['AS Name']} "
-                    f":{STATUS_BADGES.get(main['Status'], 'gray')}-badge[{main['Status']}]")
+        source = getattr(ds, "bgp_source", "") or bgp.data_source(getattr(ds, "bgp_raw", None))
+        ui.show(routing_card(main, ipp.routing(ds, ip), source, title=ip))
+        open_button(ip, label="Open in IP profile", key=f"bgp_ip_profile::{ip}")
+        ui.section("Every origin seen", len(origins))
         st.dataframe(origins.drop(columns=["IP", "Domains"]), hide_index=True, width="stretch",
                      column_config={"First Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm"),
                                     "Last Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm"),
@@ -363,12 +394,14 @@ def _ip_card(ds, ip):
         routes = ds.bgp_routes[ds.bgp_routes["Prefix"].isin(set(origins["Prefix"]))] if not _empty(ds.bgp_routes) \
             else pd.DataFrame()
         if not routes.empty:
-            st.caption(f"{len(routes)} AS path(s) towards {', '.join(sorted(set(routes['Prefix'])))}")
+            ui.section("AS paths", len(routes), "towards " + ", ".join(sorted(set(routes["Prefix"]))))
             st.dataframe(routes.sort_values("Collectors", ascending=False).head(15), hide_index=True, width="stretch")
         nets = ds.bgp_asns[ds.bgp_asns["ASN"].isin(set(origins["Origin"]))] if not _empty(ds.bgp_asns) else pd.DataFrame()
         if not nets.empty:
+            ui.section("Origin networks", len(nets))
             st.dataframe(nets.drop(columns=["Domains"]), hide_index=True, width="stretch",
                          column_config={"Registered": st.column_config.DateColumn(format="YYYY-MM-DD")})
+        ui.section("The same lookups as curl", source="BGPDB")
         st.code("\n".join([curl_command("ip", bgp.lookup_block(ip)), curl_command("route", main["Prefix"], 50),
                            curl_command("asn", main["Origin"])]), language="bash")
 
@@ -522,10 +555,11 @@ def _networks(ds):
     now = pd.Timestamp.now(tz="UTC").tz_localize(None)
     frame = nets.assign(**{"Age (days)": (now - pd.to_datetime(nets["Registered"])).dt.days})
     young = frame[frame["Age (days)"] <= bgp.NEW_ASN_DAYS]
-    row = st.columns(3)
-    row[0].metric("Networks", f"{len(frame):,}")
-    row[1].metric("Registered in the last year", f"{len(young):,}")
-    row[2].metric("Single-upstream stubs", f"{int(((frame['Upstreams'] == 1) & (frame['Downstreams'] == 0)).sum()):,}")
+    stubs = int(((frame["Upstreams"] == 1) & (frame["Downstreams"] == 0)).sum())
+    ui.show(ui.stats([ui.stat("Networks", f"{len(frame):,}"),
+                      ui.stat("Registered in the last year", f"{len(young):,}", tone="warn" if len(young) else None),
+                      ui.stat("Single-upstream stubs", f"{stubs:,}",
+                              help="One upstream and no downstream: a small network behind one provider")]))
     plot = frame.dropna(subset=["Registered"]).copy()
     if not plot.empty:
         plot["Label"] = (plot["ASN"] + " " + plot["AS Name"]).str.strip()
@@ -536,9 +570,10 @@ def _networks(ds):
         fig.add_vrect(x0=now - pd.Timedelta(days=bgp.NEW_ASN_DAYS), x1=now, fillcolor="#e53935", opacity=0.08,
                       line_width=0, annotation_text="registered in the last year", annotation_position="top left")
         fig.update_layout(margin={"l": 10, "r": 10, "t": 30, "b": 10})
-        st.markdown("**Network age and visibility**", help="Each dot is a network: when its RIR registered it (x) and "
+        ui.section("Network age and visibility", help="Each dot is a network: when its RIR registered it (x) and "
                                                           "how many route collectors see it (y).")
         chart(fig, key="bgp_networks", height=380)
+    ui.section("Networks", len(frame))
     st.dataframe(frame, hide_index=True, width="stretch",
                  column_config={"Registered": st.column_config.DateColumn(format="YYYY-MM-DD"),
                                 "First Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD"),
@@ -554,10 +589,11 @@ def _neighbours(ds):
                    "*BGP more-specific prefixes* is off.")
         return
     same = near[near["Same Origin"].astype(bool)]
-    row = st.columns(3)
-    row[0].metric("More-specific prefixes", f"{len(near):,}")
-    row[1].metric("Announced by the run's own networks", f"{len(same):,}", help="Leads: the operator's other space")
-    row[2].metric("Unauthorized", f"{int((near['Status'] == bgp.UNAUTHORIZED).sum()):,}")
+    unauthorized = int((near["Status"] == bgp.UNAUTHORIZED).sum())
+    ui.show(ui.stats([ui.stat("More-specific prefixes", f"{len(near):,}"),
+                      ui.stat("By the run's own networks", f"{len(same):,}", help="Leads: the operator's other space",
+                              tone="info" if len(same) else None),
+                      ui.stat("Unauthorized", f"{unauthorized:,}", tone="bad" if unauthorized else None)]))
     group = near.apply(lambda r: "Same origin as the run" if r["Same Origin"] else
                        "Unauthorized" if r["Status"] == bgp.UNAUTHORIZED else "Another origin", axis=1)
     counts = near.assign(Group=group).groupby(["Covering Range", "Group"]).size().reset_index(name="Prefixes")
@@ -584,7 +620,7 @@ def _vpndb(ds, found, ips):
                 "and Tor* on, the exits are matched with their routing here.", icon=":material/info:")
         return
     exits = bgp.vpndb_ip_match(ips, ds.anonymizers)
-    st.markdown("**Anonymizer exits and their routing**")
+    ui.section("Anonymizer exits and their routing", len(exits), "VPNDB")
     if exits.empty:
         st.caption("None of the run's VPN / proxy / Tor exits has a BGP record in this run.")
     else:
@@ -595,7 +631,7 @@ def _vpndb(ds, found, ips):
         st.dataframe(exits, hide_index=True, width="stretch",
                      column_config={"Announced Since": st.column_config.DatetimeColumn(format="YYYY-MM-DD")})
     networks = bgp.vpndb_asn_match(ds.bgp_asns, ds.anonymizers, ds.hosting_asns)
-    st.markdown("**Origin networks that carry exits**")
+    ui.section("Origin networks that carry exits", len(networks), "VPNDB")
     if networks.empty:
         st.caption("No origin network of the run carries a known exit.")
     else:
@@ -634,12 +670,14 @@ def _registration(ds):
         st.caption("No registration in this run: turn on *Registration and abuse contact of each hosting IP* under "
                    "Settings → Collection options → BGP routing, then analyze again.")
         return
-    cols = st.columns(4)
-    cols[0].metric("IPs", len(frame))
-    cols[1].metric("Organisations", frame["Organisation"].replace("", None).nunique())
-    cols[2].metric("With an abuse contact", int((frame["Abuse Contact"] != "").sum()))
-    recent = pd.to_datetime(frame["Registered"], errors="coerce") >= pd.Timestamp.now() - pd.Timedelta(days=365)
-    cols[3].metric("Registered in the last year", int(recent.sum()))
+    recent = int((pd.to_datetime(frame["Registered"], errors="coerce")
+                  >= pd.Timestamp.now() - pd.Timedelta(days=365)).sum())
+    abuse = int((frame["Abuse Contact"] != "").sum())
+    ui.show(ui.stats([ui.stat("IPs", f"{len(frame):,}"),
+                      ui.stat("Organisations", f"{frame['Organisation'].replace('', None).nunique():,}"),
+                      ui.stat("With an abuse contact", f"{abuse:,}", f"of {len(frame):,}",
+                              share=abuse / len(frame) if len(frame) else None),
+                      ui.stat("Registered in the last year", f"{recent:,}", tone="warn" if recent else None)]))
     picked = st.dataframe(frame, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                           key="bgp_registration_table",
                           column_config={"Registered": st.column_config.DateColumn("Registered", format="YYYY-MM-DD"),

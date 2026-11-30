@@ -8,6 +8,7 @@ from config import DT_GREEN, DT_ORANGE, DT_SLATE
 from core.helpers import extract_ip_addresses, ip_network_bucket, md_escape
 from integrations.domain_history import calculate_lifespans_for_dh
 from integrations.enrichment import extract_web_trackers
+from views import ui
 from views.common import chart, table
 
 DAYS_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -17,7 +18,7 @@ NEXUS_FIELDS = {f"{prefix}: {name}" for prefix in ("DH", "pDNS")
 
 
 def _render_event_scatter(combined):
-    st.subheader("Cross-Domain Event View (Scatter Plot)",
+    ui.section("Cross-Domain Event View (Scatter Plot)",
                  help="Chronological overview of infrastructure changes and pDNS resolutions. Vertically aligned points across domains suggest scripted changes.")
     hover = {"Field": True, "Domain": False, "Date": False, "Value": True, "Data Source": True}
     for col, fmt in (("RRName", True), ("First Seen", "|%Y-%m-%d %H:%M"), ("Last Seen", "|%Y-%m-%d %H:%M"), ("Count", True)):
@@ -29,7 +30,7 @@ def _render_event_scatter(combined):
     fig.update_traces(marker=dict(size=10, opacity=0.8, line=dict(width=1, color="white")))
     chart(fig, height=450)
 
-    st.subheader("Record Type Density (Temporal Heatmap)",
+    ui.section("Record Type Density (Temporal Heatmap)",
                  help="Concentration of changes across record types over time, revealing operational phases.")
     fig = px.density_heatmap(combined, x="Date", y="Field", z="Count" if "Count" in combined.columns else None,
                              histfunc="sum", title="Density of Domain Alterations & Queries over Time", color_continuous_scale="Reds")
@@ -37,7 +38,7 @@ def _render_event_scatter(combined):
 
 
 def _render_gantt(ds):
-    st.subheader("Domain Lifespans (Gantt Chart)",
+    ui.section("Domain Lifespans (Gantt Chart)",
                  help="Active lifespans of DNS records and servers: rapidly rotated records vs long-standing infrastructure.")
     frames = []
     if not ds.pdns_norm.empty:
@@ -56,7 +57,7 @@ def _render_gantt(ds):
 
 
 def _render_velocity(combined, pdns_norm):
-    st.subheader("Event Delta Analysis (Time Between Changes)",
+    ui.section("Event Delta Analysis (Time Between Changes)",
                  help="Elapsed time between consecutive events per domain. Large values indicate dormancy; values near zero expose rapid automated updates.")
     velocity = combined.dropna(subset=["Date"]).sort_values("Date").copy()
     velocity["Filtered Time Gap (Days)"] = (velocity.groupby("Domain")["Date"].diff().dt.total_seconds() / 86400.0).fillna(0).round(2)
@@ -71,7 +72,7 @@ def _render_velocity(combined, pdns_norm):
     chart(fig, height=380)
 
     if not pdns_norm.empty and "Count" in pdns_norm.columns:
-        st.subheader("Query Volume Burst Topography (Area Chart)",
+        ui.section("Query Volume Burst Topography (Area Chart)",
                      help="Passive DNS resolution volume over time: campaign launches, botnet activity, or scanner probes.")
         area = pdns_norm.dropna(subset=["Date"]).assign(Date_Day=lambda d: d["Date"].dt.date)
         area = area.groupby(["Date_Day", "Domain"])["Count"].sum().reset_index()
@@ -81,7 +82,7 @@ def _render_velocity(combined, pdns_norm):
 
 
 def _render_tempo(combined, timezone):
-    st.subheader("Operational Tempo (Day-of-Week & Hourly Profiling)",
+    ui.section("Operational Tempo (Day-of-Week & Hourly Profiling)",
                  help="Activity histograms in the selected timezone: operator schedules, cron jobs, and off-hour deployments.")
     col1, col2 = st.columns(2)
     with col1:
@@ -112,7 +113,7 @@ def _subdomain_tree(target_dom, rrnames):
 
 
 def _render_subdomains(ds):
-    st.subheader("Subdomain Hierarchy Map (Sunburst)",
+    ui.section("Subdomain Hierarchy Map (Sunburst)",
                  help="Radial breakdown of nested subdomains from passive DNS and certificate hostnames.")
     frames = []
     if not ds.pdns_norm.empty and "RRName" in ds.pdns_norm.columns:
@@ -141,7 +142,7 @@ def _render_subdomains(ds):
 
 
 def _render_ip_clusters(combined):
-    st.subheader("Infrastructure Clustering & IP Migration",
+    ui.section("Infrastructure Clustering & IP Migration",
                  help="Groups resolved IPs into /24 (IPv4) or /48 (IPv6) clusters and plots migration timelines.")
     df_ips = combined[combined["Field"].isin(IP_FIELDS)].copy()
     if df_ips.empty:
@@ -173,7 +174,7 @@ def _render_ip_clusters(combined):
 
 
 def _render_nexus(combined):
-    st.subheader("The 'Nexus' Matrix (Shared Infrastructure Overlap)",
+    ui.section("The 'Nexus' Matrix (Shared Infrastructure Overlap)",
                  help="Shared IPs, name servers, MX servers, or TXT values across two or more analyzed domains.")
     if combined["Domain"].nunique() < 2:
         st.info("The Nexus Matrix requires at least 2 domains to detect overlap.")
@@ -198,7 +199,7 @@ def _render_nexus(combined):
     fig.update_xaxes(tickangle=-45, title="Shared Artifact (IP, NS, MX, TXT)")
     chart(fig, height=max(380, grouped["Domain"].nunique() * 50 + 150))
 
-    st.markdown("#### Confirmed Overlap Summary", help="Exact infrastructure artifacts shared between analyzed domains.")
+    ui.section("Confirmed Overlap Summary", help="Exact infrastructure artifacts shared between analyzed domains.")
     summary = overlap.groupby(["Field", "Extracted_Val"])["Domain"].apply(lambda x: ", ".join(sorted(set(x)))).reset_index()
     table(summary.rename(columns={"Extracted_Val": "Shared Artifact", "Domain": "Linked Domains"}))
 
@@ -206,7 +207,7 @@ def _render_nexus(combined):
 def _render_trackers(enrichment):
     if not enrichment:
         return
-    st.subheader("Web Analytics & Tracker Matrix",
+    ui.section("Web Analytics & Tracker Matrix",
                  help="Client-side analytics and marketing codes (GA4, GTM, Yandex Metrica, Facebook Pixel, etc.) for attribution.")
     rows = [{"Domain": dom, **t} for dom, obj in enrichment.items() for t in extract_web_trackers(obj)]
     trackers = pd.DataFrame(rows)
@@ -219,7 +220,7 @@ def _render_trackers(enrichment):
         fig.update_traces(marker=dict(size=12, opacity=0.9))
         chart(fig, height=380)
     with col2:
-        st.markdown("#### Tracker Overlap Detection", help="Tracking codes shared across domains suggest common management or cloned templates.")
+        ui.section("Tracker Overlap Detection", help="Tracking codes shared across domains suggest common management or cloned templates.")
         shared = trackers.groupby(["Platform", "Code"])["Domain"].apply(lambda x: sorted(set(x))).reset_index()
         shared = shared[shared["Domain"].map(len) > 1]
         if shared.empty:
@@ -228,12 +229,12 @@ def _render_trackers(enrichment):
             st.error(f"**Attribution Alert:** Found {len(shared)} shared web tracking ID(s).")
             for _, row in shared.iterrows():
                 st.markdown(f"* **{md_escape(row['Platform'])}** (`{row['Code']}`): Shared by {md_escape(', '.join(row['Domain']))}")
-    st.markdown("#### Detailed Extracted Tracker Inventory", help="All unique website tracking codes extracted for investigated domains.")
+    ui.section("Detailed Extracted Tracker Inventory", help="All unique website tracking codes extracted for investigated domains.")
     table(trackers)
 
 
 def _render_txt_fingerprints(app_df, pdns_norm):
-    st.subheader("Infrastructure Fingerprinting",
+    ui.section("Infrastructure Fingerprinting",
                  help="TXT records mapped to SaaS integrations, plus Base64/Base32 strings typical of DNS tunneling and C2.")
     supplemental = 0
     if not pdns_norm.empty and "Collection" in pdns_norm.columns:

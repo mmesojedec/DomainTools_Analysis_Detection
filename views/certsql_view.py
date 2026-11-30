@@ -41,6 +41,7 @@ from core.persistence import load_settings
 from core.query_breakdown import cert_summary, monthly, names_per_cert, san_ips, validity_classes
 from core.use_cases import PROFILES_SETTING, find_case
 from integrations.certificates import fetch_certsql
+from views import ui
 from views.analyze_selection import hunt_parent, render_analyze_selection
 from views.common import chart
 from views.query_editor import query_actions, query_editor, set_query
@@ -258,7 +259,7 @@ def _with_fields(state, fields):
 
 def _render_results(state):
     result = state["result"]
-    st.subheader("Results", help="The query these results came from is under *Last search* above; edit the query and "
+    ui.section("Results", help="The query these results came from is under *Last search* above; edit the query and "
                                  "search again to change them.")
     if result.error:
         st.error(f"Certificate Search: {result.error}" + (f" ({len(result.data):,} certificates fetched before it)"
@@ -270,12 +271,12 @@ def _render_results(state):
     total = result.extras.get("total") or 0
     plus = "+" if result.extras.get("relation") == "gte" else ""
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Matching certificates", f"{total:,}{plus}",
+    ui.tile(c1, "Matching certificates", f"{total:,}{plus}",
               help="Exact up to 10,000; 10,000+ means at least that many." if plus else None)
-    c2.metric("Fetched", f"{len(result.data):,}")
-    c3.metric("Domains", f"{len(state['domains']):,}")
-    c4.metric("IPs", f"{len(state['ips']):,}")
-    c5.metric("Requests", "cached" if result.cached_at else f"{result.extras.get('pages', 1):,}",
+    ui.tile(c2, "Fetched", f"{len(result.data):,}")
+    ui.tile(c3, "Domains", f"{len(state['domains']):,}")
+    ui.tile(c4, "IPs", f"{len(state['ips']):,}")
+    ui.tile(c5, "Requests", "cached" if result.cached_at else f"{result.extras.get('pages', 1):,}",
               help="From the lookup cache: this search was run before within the cache lifetime." if result.cached_at
               else None)
     if result.truncated:

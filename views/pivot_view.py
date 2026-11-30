@@ -4,6 +4,7 @@ import streamlit as st
 from config import PIVOT_RESULT_LIMIT
 from core.pivots import SIGNALS, build_pivot_ranking, iris_curl, iris_search_params, pivot_domains_frame
 from integrations.enrichment import fetch_iris_pivot
+from views import ui
 from views.common import metric_slots, selected_rows, selection_key
 from views.hunt_actions import HUNT_MAX_DOMAINS, analyze_button
 from views.hunt_actions import PIVOT_RESULTS_KEY as RESULTS_KEY
@@ -29,7 +30,7 @@ def dataset_pivots(ds):
 
 
 def render_pivot_lens(ds):
-    st.subheader("All pivots", help="Every value in the run's Iris Investigate records that other domains can share, "
+    ui.section("All pivots", help="Every value in the run's Iris Investigate records that other domains can share, "
                                     "with the number of domains in Iris that share it. Rare values (a few to a few "
                                     "hundred domains) usually lead to the same operator; values shared by millions "
                                     "(CDN IPs, large registrars) are noise.")
@@ -46,7 +47,7 @@ def render_pivot_lens(ds):
                 "linked"),
                ("Values ranked", len(ranking), "Every pivotable value of the selected domains")]
     for col, (label, value, help_text) in zip(metric_slots(len(metrics)), metrics):
-        col.metric(label, value, help=help_text)
+        ui.tile(col, label, value, help=help_text)
     _render_pivot_table(ranking)
 
 
@@ -121,7 +122,8 @@ def _render_results():
     if not results:
         return
     c_title, c_clear = st.columns([4, 1])
-    c_title.subheader("Domains found in Iris", help="Domains sharing each searched value, highest Iris risk first")
+    ui.section("Domains found in Iris", help="Domains sharing each searched value, highest Iris risk first",
+               container=c_title)
     if c_clear.button("Clear results", key="pivot_clear", icon=":material/close:"):
         st.session_state.pop(RESULTS_KEY, None)
         st.rerun(scope="fragment")

@@ -5,6 +5,8 @@ without any request.
 """
 import streamlit as st
 
+from views import ui
+
 CODE_HEIGHT = 330   # about the editor plus its options, so both columns end near the same line
 
 
@@ -45,4 +47,4 @@ def tiles(items, per_row=4):
     items = [item for item in items if item is not None]
     for start in range(0, len(items), per_row):
         for column, (label, value, help) in zip(st.columns(per_row), items[start:start + per_row]):
-            column.metric(label, value, help=help)
+            ui.tile(column, label, value, help=help)

@@ -6,7 +6,7 @@ from core import bgp
 from core.anonymizers import ANONYMIZER_CATEGORIES, for_domains, shared_exit
 from core.certsql import certificates_query
 from core.cname import dataset_cname_map
-from core.helpers import is_cidr, is_ip_address, md_escape
+from core.helpers import is_cidr, is_ip_address
 from core.idn import unicode_label
 from core.irisql import similar_query
 from core.ja4x import note as ja4x_note
@@ -14,12 +14,11 @@ from core.network_intel import explode_ip_events
 from core.next_steps import SEVERITY_RANK
 from core.risk_profile import drivers_text, score_drivers
 from core.threat_detection.risk_rules import risk_pattern
-from core.triage import DOMAIN, STATUS_HELP, STATUSES, load_triage, set_status, status_of
+from core.triage import DOMAIN, STATUS_COLORS, STATUS_HELP, STATUSES, load_triage, set_status, status_of
 from integrations.enrichment import extract_iris_profile
 from integrations.risk import risk_components
-from views import navigation
-from views.anonymizer_view import CATEGORY_BADGES, alerts_button, selectable_table
-from views.common import metric, metric_slots
+from views import navigation, ui
+from views.anonymizer_view import alerts_button, selectable_table
 from views.history_cap import render_history_cap_notice
 from views.query_editor import set_query
 
@@ -79,27 +78,19 @@ def domain_vpndb(table, domain, current_ips, window_ips):
 
 def _render_vpndb(ds, domain, current_ips, window_ips):
     """VPNDB's verdict on each IP the domain resolves to (now in Iris, or in the window's passive DNS)."""
-    with st.container(border=True):
-        st.markdown("**VPNDB** · which VPN or proxy provider operates behind each IP",
-                    help="Each public IPv4 address the domain resolves to, now (Iris Investigate) or in the analysis "
+    rows = domain_vpndb(ds.anonymizers, domain, current_ips, window_ips)
+    with st.container():
+        ui.section("VPNDB", len(rows) if not rows.empty else None, "which VPN or proxy provider operates behind each IP",
+                   help="Each public IPv4 address the domain resolves to, now (Iris Investigate) or in the analysis "
                          "window (passive DNS), checked in VPNDB. Not observed is not an all-clear: VPNDB only knows "
                          "the exits it measured or that public lists name.")
-        rows = domain_vpndb(ds.anonymizers, domain, current_ips, window_ips)
         if rows.empty:
             st.caption("No VPNDB verdicts for this domain: turn on *Check hosting IPs for VPN, residential proxy and "
                        "Tor* (Settings → Collection options) with a VPNDB key, then analyze again."
                        if ds.anonymizers is None or ds.anonymizers.empty else
                        "None of the domain's IPs was checked in VPNDB (IPv6, private, CDN or over the per-domain limit).")
             return
-        flagged = rows[rows["Category"].isin(ANONYMIZER_CATEGORIES)]
-        if flagged.empty:
-            st.success(f"VPNDB attributes none of the domain's {len(rows)} checked IP(s) to a VPN, proxy or Tor.")
-        else:
-            shared = int(flagged.apply(shared_exit, axis=1).sum())
-            st.markdown(f"**{len(flagged)} of {len(rows)}** checked IP(s) are anonymizer exits: "
-                        + " ".join(f":{CATEGORY_BADGES.get(name, 'violet')}-badge[{count} {name}]"
-                                   for name, count in flagged["Category"].value_counts().items())
-                        + (f" · {shared} shared exit(s): they identify the service, not the actor" if shared else ""))
+        ui.show(vpndb_card(rows))
         selectable_table(rows, f"profile_vpndb_{domain}", ds.anonymizers, ds=ds, column_config={
             "Seen In": st.column_config.Column("Seen in", help="Iris (now): a current IP of the domain; passive DNS: "
                                                                "used in the analysis window, or before it")})
@@ -114,11 +105,10 @@ BGP_IP_COLUMNS = ["IP", "Prefix", "Origin", "AS Name", "Status", "Origins", "Ann
 
 def _render_bgp(ds, domain):
     """BGPDB: who announces the domain's hosting IPs, whether the registries allow it, and the routing findings."""
-    from views.bgp_page import STATUS_BADGES, badges
     from views.bgp_page import alerts_button as bgp_alerts_button
-    with st.container(border=True):
-        st.markdown("**BGP routing** · who announces each hosting IP on the internet (BGPDB)",
-                    help="Each public hosting IP of the domain (no CDN addresses) looked up in BGPDB, about the last "
+    with st.container():
+        ui.section("BGP routing", source="who announces each hosting IP on the internet",
+                   help="Each public hosting IP of the domain (no CDN addresses) looked up in BGPDB, about the last "
                          "30 days of the global routing table: the prefix it is announced in, the network (origin AS) "
                          "that announces it, whether RPKI / IRR authorize that network, and the routing findings.")
         origins = getattr(ds, "bgp_origins", None)
@@ -132,20 +122,8 @@ def _render_bgp(ds, domain):
                        "or BGPDB knows no announcement for them.")
             return
         found = bgp.for_domain(bgp.findings(origins, ds.bgp_asns, ds.bgp_routes), domain)
-        usual = bgp.main_origins(mine)
-        networks = usual.drop_duplicates("Origin")
-        named = ", ".join(f"{row['Origin']} {row['AS Name']}".strip()
-                          + f" :{STATUS_BADGES.get(row['Status'], 'gray')}-badge[{row['Status']}]"
-                          for _, row in networks.head(4).iterrows())
-        st.markdown(f"**{mine['IP'].nunique()}** IP(s) in **{mine['Prefix'].nunique()}** prefix(es), announced by "
-                    f"{named}" + (f" and {len(networks) - 4} more" if len(networks) > 4 else "") + "  \n" + badges(found))
-        asns = getattr(ds, "bgp_asns", None)
-        if asns is not None and not asns.empty:
-            ages = asns[asns["ASN"].isin(set(usual["Origin"]))].dropna(subset=["Registered"])
-            if not ages.empty:
-                st.caption("Origin networks registered: " + ", ".join(
-                    f"{row['ASN']} {pd.Timestamp(row['Registered']):%Y-%m-%d} ({row['RIR'] or '?'}"
-                    f"{', ' + row['RIR Country'] if row['RIR Country'] else ''})" for _, row in ages.iterrows()))
+        source = getattr(ds, "bgp_source", "") or bgp.data_source(getattr(ds, "bgp_raw", None))
+        ui.show(bgp_card(mine, found, getattr(ds, "bgp_asns", None), source))
         ips = bgp.ip_table(mine, ds.bgp_routes, found=found, enrichment=ds.enrichment)
         st.dataframe(ips[[c for c in BGP_IP_COLUMNS if c in ips.columns]], hide_index=True, width="stretch",
                      column_config={"Announced Since": st.column_config.DatetimeColumn(format="YYYY-MM-DD"),
@@ -154,6 +132,7 @@ def _render_bgp(ds, domain):
                                                         "more than 1: see the BGP page's Origin timeline"),
                                     "Findings": st.column_config.TextColumn(width="medium")})
         if not found.empty:
+            ui.section("Routing findings", len(found))
             st.dataframe(found[["Finding", "Severity", "Prefix", "ASN", "Detail"]], hide_index=True, width="stretch",
                          column_config={"Detail": st.column_config.TextColumn(width="large")})
         c_alerts, c_page = st.columns(2)
@@ -161,13 +140,56 @@ def _render_bgp(ds, domain):
         navigation.link("bgp", label="Routing map and timeline (BGP page)", container=c_page)
 
 
+def vpndb_card(rows):
+    """The VPNDB verdicts of a domain's IPs in one card: how many are anonymizer exits, by category."""
+    from views.ip_card import category_tone
+    flagged = rows[rows["Category"].isin(ANONYMIZER_CATEGORIES)]
+    if flagged.empty:
+        return ui.card("Anonymizer exits", "VPNDB", status=[("None", "good")],
+                       lead=f"VPNDB attributes none of the domain's {len(rows)} checked IP(s) to a VPN, proxy or Tor.",
+                       tone="good")
+    shared = int(flagged.apply(shared_exit, axis=1).sum())
+    status = [(f"{count} {name}", category_tone(name)) for name, count in flagged["Category"].value_counts().items()]
+    lead = (f"{len(flagged)} of {len(rows)} checked IP(s) are anonymizer exits"
+            + (f"; {shared} shared exit(s): they identify the service, not the actor." if shared else "."))
+    providers = sorted({str(p) for p in flagged["Provider"] if p and str(p) != "nan"}) if "Provider" in flagged else []
+    return ui.card("Anonymizer exits", "VPNDB", [("Providers", ui.chips(providers) if providers else "")],
+                   tone="warn", status=status, lead=lead)
+
+
+def bgp_card(mine, found, asns, source):
+    """The domain's routing in one card: its origin networks with their validity and registration, the findings as
+    pills."""
+    from views.bgp_page import finding_pills
+    usual = bgp.main_origins(mine)
+    networks = usual.drop_duplicates("Origin")
+    registered = {}
+    if asns is not None and not asns.empty:
+        for _, row in asns[asns["ASN"].isin(set(usual["Origin"]))].dropna(subset=["Registered"]).iterrows():
+            registered[row["ASN"]] = (f"registered {pd.Timestamp(row['Registered']):%Y-%m-%d} ({row['RIR'] or '?'}"
+                                      f"{', ' + row['RIR Country'] if row['RIR Country'] else ''})")
+    rows = []
+    for _, row in networks.head(6).iterrows():
+        status = str(row["Status"])
+        value = ui.Html(" ".join(part for part in (ui._e(row["AS Name"]), ui.pill(status, ui.tone_of(status)),
+                                                   f'<span class="muted">{ui._e(registered.get(row["Origin"], ""))}'
+                                                   "</span>") if part))
+        rows.append((row["Origin"], value))
+    if len(networks) > 6:
+        rows.append(("More", f"{len(networks) - 6} other origin network(s): see the table"))
+    statuses = set(usual["Status"])
+    tone = "bad" if bgp.UNAUTHORIZED in statuses else "good" if statuses == {bgp.VALID} else None
+    lead = f"{mine['IP'].nunique()} IP(s) in {mine['Prefix'].nunique()} prefix(es), {len(networks)} origin network(s)"
+    return ui.card("Origin networks", source, rows, tone=tone, status=finding_pills(found), lead=lead)
+
+
 def _render_similar(ctx, domain):
     """The run's domains built most like this one, and look-alikes in earlier saved runs (no API query)."""
     from core import similarity as sim
     from views.similarity_view import THRESHOLD_KEY, current_weights, scored, similar_earlier
-    with st.container(border=True):
-        st.markdown("**Similar domains** · built like this one (hosting, DNS, certificates, registration, naming)",
-                    help="Infrastructure similarity, not attribution: read the shared values. Hunt → Domain "
+    with st.container():
+        ui.section("Similar domains", source="built like this one (hosting, DNS, certificates, registration, naming)",
+                   help="Infrastructure similarity, not attribution: read the shared values. Hunt → Domain "
                          "similarity has every pair, the clusters and the weights.")
         if "/" in domain:
             st.caption("Not for CIDR targets.")
@@ -188,7 +210,7 @@ def _render_similar(ctx, domain):
         if domain in feats:
             earlier = similar_earlier(domain, feats[domain], counts, st.session_state.get("run_created"))
             if not earlier.empty:
-                st.markdown("**In earlier runs**")
+                ui.section("In earlier runs", len(earlier))
                 st.dataframe(earlier.head(5), hide_index=True, width="stretch", column_config={
                     "Similarity %": st.column_config.ProgressColumn("Similarity", format="%.0f %%", min_value=0,
                                                                     max_value=100)})
@@ -198,24 +220,35 @@ def _render_similar(ctx, domain):
 RISK_SCORES = ("Proximity", "Malware", "Phishing", "Spam")
 
 
+def _score_tile(name, score):
+    known = score is not None and score == score
+    return ui.stat(name, f"{score:.0f}" if known else "–", tone=ui.score_tone(score) if known else None,
+                   share=score / 100 if known else None)
+
+
+def risk_parts(found):
+    """The risk score's components as tiles (a bar per score, coloured by band), the threat profile's threats and
+    evidence as a card."""
+    profile = found.get("Threat profile") or {}
+    tiles = [_score_tile(name, (found.get(name) or {}).get("Score")) for name in RISK_SCORES]
+    tiles.append(_score_tile("Threat profile", profile.get("Score")))
+    parts = [ui.stats(tiles)]
+    rows = [("Threats", profile.get("Threats")), ("Evidence", profile.get("Evidence"))]
+    if any(value for _, value in rows):
+        parts += ['<div style="height:8px"></div>', ui.card("Threat profile", "what it predicts and why", rows,
+                                                            tone=ui.score_tone(profile.get("Score")))]
+    return parts
+
+
 def _render_risk(ds, domain, thresholds):
     """The DomainTools risk score's components as numbers, like the metrics above; the threat profile last, with the
     threats it predicts and the evidence it is based on."""
     found = risk_components(ds.risk).get(domain) if not ds.risk.empty else None
-    st.markdown("**DomainTools risk score**")
+    ui.section("DomainTools risk score", source="Iris Investigate")
     if not found:
         st.caption("Iris Investigate gave no risk score for this domain.")
         return
-    row = st.container(horizontal=True, wrap=True, gap="medium")
-    for name in RISK_SCORES:
-        score = (found.get(name) or {}).get("Score")
-        metric(row.container(width=190), name, "–" if score is None else f"{score:.0f}")
-    profile = found.get("Threat profile") or {}
-    details = [f"**{label}:** {md_escape(text)}" for label, text in (("Threats", profile.get("Threats")),
-                                                                     ("Evidence", profile.get("Evidence"))) if text]
-    score = profile.get("Score")
-    metric(row.container(width=380), "Threat profile", "–" if score is None else f"{score:.0f}",
-           note="  \n".join(details) or None)
+    ui.show(*risk_parts(found))
     pattern = risk_pattern(found, thresholds["proximity_min"], thresholds["threat_profile_max"])
     if pattern:
         st.warning(f"**Proximity {pattern[0]:g}** while Malware, Phishing and Spam are all "
@@ -255,6 +288,54 @@ def _render_actions(domain):
             st.code(domain, language="text")
 
 
+def domain_hero(domain, iris, ip_count, profile, ranked, verdict, why):
+    """The summary bar: the domain, its registrar, age and hosting, its verdict, risk and worst alert as pills, and
+    why the score is what it is."""
+    created = pd.to_datetime(iris.get("create_date"), errors="coerce")
+    facts = [iris.get("registrar") or "", f"created {created:%Y-%m-%d}" if pd.notna(created) else "",
+             f"{ip_count} current IP(s)" if ip_count else "no current IP"]
+    status = [(f"Verdict: {verdict}", ui.tone_of(STATUS_COLORS.get(verdict, "gray")))]
+    if profile is not None and pd.notna(profile.get("Unified Risk")):
+        status.append((f"Unified risk {profile['Unified Risk']:.0f}", ui.score_tone(profile["Unified Risk"])))
+    if not ranked.empty:
+        worst = ranked.iloc[0]["Severity"]
+        status.append((f"{len(ranked)} alert(s) · {worst}", ui.severity_tone(worst)))
+    return ui.hero(unicode_label(domain), " · ".join(f for f in facts if f), status, why, note_label="Why this score")
+
+
+def domain_tiles(profile, alerts, ranked, cnames, certs):
+    unified = profile["Unified Risk"] if profile is not None else None
+    dt_risk = profile["Domain Risk Score"] if profile is not None else None
+    known = [v is not None and pd.notna(v) for v in (unified, dt_risk)]
+    worst = ranked.iloc[0]["Severity"] if not ranked.empty else ""
+    return [
+        ui.stat("Unified risk", f"{unified:.0f}" if known[0] else "–", "/ 100",
+                help="DomainTools risk score plus the telemetry penalty vectors",
+                tone=ui.score_tone(unified) if known[0] else None, share=unified / 100 if known[0] else None),
+        ui.stat("DomainTools risk", f"{dt_risk:.0f}" if known[1] else "–", help="Risk score from DomainTools",
+                tone=ui.score_tone(dt_risk) if known[1] else None),
+        ui.stat("Alerts", f"{len(alerts):,}", worst, tone=ui.severity_tone(worst) if worst else None,
+                help="Active alerts in the analysis window, and the highest severity among them"),
+        ui.stat("CNAME hostnames", f"{cnames['Hostname'].nunique():,}" if not cnames.empty else "0",
+                help="In the analysis window"),
+        ui.stat("Certificates", f"{certs['Hash'].nunique() if 'Hash' in certs else len(certs):,}",
+                help="In the analysis window")]
+
+
+def registration_card(iris):
+    """Iris Investigate's registration facts of the domain as a card."""
+    def text(value):
+        return "" if value is None or (not isinstance(value, (list, dict)) and pd.isna(value)) else str(value)
+    rank = iris.get("popularity_rank")
+    rows = [("Registrar", text(iris.get("registrar"))), ("Created", text(iris.get("create_date"))[:10]),
+            ("Expires", text(iris.get("expiration_date"))[:10]), ("First seen", text(iris.get("first_seen"))[:10]),
+            ("Web server", text(iris.get("server_type"))), ("Website response", text(iris.get("website_response"))),
+            ("Popularity rank", f"{rank:,}" if rank else "not ranked"),
+            ("Redirects to", text(iris.get("redirect_domain") or iris.get("redirect"))),
+            ("Email domains", ui.chips(iris.get("email_domains") or []) if iris.get("email_domains") else "")]
+    return ui.card("Registration", "Iris Investigate", rows)
+
+
 def render_profile(ctx):
     ds, view, profiles = ctx.ds, ctx.view, ctx.profiles
     domains = [d for d in ds.selected_domains if not is_ip_address(d) and not is_cidr(d)]   # IPs: the IP profile
@@ -276,43 +357,24 @@ def render_profile(ctx):
     cmap = dataset_cname_map(ds)
     mine = cmap[cmap["Domain"] == domain] if not cmap.empty else cmap
     certs = ds.ssl[ds.ssl["Domain"] == domain] if not ds.ssl.empty else ds.ssl
-    metrics = [
-        ("Unified risk", f"{profile['Unified Risk']:.0f} / 100" if profile is not None else "–",
-         "DomainTools risk score plus the telemetry penalty vectors"),
-        ("DomainTools risk", f"{profile['Domain Risk Score']:.0f}" if profile is not None else "–",
-         "Risk score from DomainTools"),
-        ("Alerts", f"{len(alerts):,}", "Active alerts in the analysis window; below, the highest severity among them",
-         f"Highest severity: {ranked.iloc[0]['Severity']}" if not ranked.empty else None),
-        ("Hostnames with a CNAME", f"{mine['Hostname'].nunique():,}" if not mine.empty else "0", "In the analysis window"),
-        ("Certificates", f"{certs['Hash'].nunique() if 'Hash' in certs else len(certs):,}", "In the analysis window"),
-    ]
-    for col, (label, value, help_text, *delta) in zip(metric_slots(len(metrics)), metrics):
-        metric(col, label, value, note=delta[0] if delta else None, help=help_text)
-    _render_risk(ds, domain, ctx.thresholds)
+    iris = extract_iris_profile(ds.enrichment.get(domain, {}))
+    ips = pd.DataFrame(iris["ips"]).rename(columns={"ip": "IP", "asn": "ASN", "isp": "ISP", "country": "Country"})
+    drivers = score_drivers(profile, view.active) if profile is not None else None
+    verdict, _ = status_of(load_triage(), domain)
+    ui.show(domain_hero(domain, iris, len(ips), profile, ranked, verdict, drivers_text(drivers) if drivers else ""),
+            '<div style="height:10px"></div>',
+            ui.stats(domain_tiles(profile, alerts, ranked, mine, certs)))
     if profile is not None and profile.get("DIF Breakdown"):
         st.caption(f"**DIF** `{profile['DIF Fingerprint']}` — {profile['DIF Breakdown']}")
-    if profile is not None:
-        drivers = score_drivers(profile, view.active)
-        if drivers:
-            st.caption("**Why this score:** " + md_escape(drivers_text(drivers)))
     _render_verdict(domain)
     _render_actions(domain)
+    _render_risk(ds, domain, ctx.thresholds)
 
-    iris = extract_iris_profile(ds.enrichment.get(domain, {}))
     c_reg, c_host = st.columns(2)
-    with c_reg.container(border=True):
-        st.markdown("**Registration** (Iris Investigate)")
-        facts = {"Registrar": iris["registrar"], "Created": iris["create_date"], "Expires": iris["expiration_date"],
-                 "First seen": iris["first_seen"], "Web server": iris["server_type"],
-                 "Website response": iris["website_response"],
-                 "Popularity rank": f"{iris['popularity_rank']:,}" if iris["popularity_rank"] else "not ranked",
-                 "Redirects to": iris["redirect_domain"] or iris["redirect"],
-                 "Email domains": ", ".join(iris["email_domains"])}
-        st.dataframe(pd.DataFrame([{"Field": k, "Value": "" if v is None or pd.isna(v) else str(v)[:80]}
-                                   for k, v in facts.items()]), hide_index=True, width="stretch")
-    with c_host.container(border=True):
-        st.markdown("**Hosting** (Iris Investigate)")
-        ips = pd.DataFrame(iris["ips"]).rename(columns={"ip": "IP", "asn": "ASN", "isp": "ISP", "country": "Country"})
+    with c_reg:
+        ui.show(registration_card(iris))
+    with c_host:
+        ui.section("Hosting", len(ips), "Iris Investigate")
         if ips.empty:
             st.caption("No current IP address.")
         else:
@@ -323,9 +385,10 @@ def render_profile(ctx):
             open_ip(ips.iloc[rows[0]]["IP"] if rows else ips.iloc[0]["IP"],
                     label=f"Open {ips.iloc[rows[0]]['IP'] if rows else ips.iloc[0]['IP']} in IP profile",
                     key="profile_ip_open")
-        st.caption("**Name servers:** " + (", ".join(iris["name_servers"]) or "none"))
-        st.caption("**Mail (MX):** " + (", ".join(iris["mx_hosts"]) or "none")
-                   + (f"  \n**SPF:** `{iris['spf'][:200]}`" if iris["spf"] else ""))
+        ui.show(ui.card("Name servers and mail", "Iris Investigate", [
+            ("Name servers", ui.chips(iris["name_servers"], mono=True) if iris["name_servers"] else "none"),
+            ("Mail (MX)", ui.chips(iris["mx_hosts"], mono=True) if iris["mx_hosts"] else "none"),
+            ("SPF", ui.mono(iris["spf"][:200]) if iris["spf"] else "")]))
         navigation.link("dns", label="Hosting and DNS of every domain")
     window_ips = set(explode_ip_events(ds.pdns_utc[ds.pdns_utc["Domain"] == domain])["IP"].astype(str)) \
         if not ds.pdns_utc.empty else set()
@@ -333,7 +396,7 @@ def render_profile(ctx):
     _render_bgp(ds, domain)
     _render_similar(ctx, domain)
 
-    st.subheader("Alerts")
+    ui.section("Alerts", len(ranked))
     if ranked.empty:
         st.caption("No active alerts for this domain in the analysis window.")
     else:
@@ -344,7 +407,7 @@ def render_profile(ctx):
 
     c_dns, c_cname = st.columns(2)
     with c_dns:
-        st.subheader("Latest DNS records", help=f"The {LATEST_PER_TYPE} most recently seen values per record type, "
+        ui.section("Latest DNS records", source="passive DNS", help=f"The {LATEST_PER_TYPE} most recently seen values per record type, "
                                                 "from the passive DNS of the analysis window")
         dns = latest_dns(ds.pdns_utc, domain)
         if dns.empty:
@@ -354,7 +417,7 @@ def render_profile(ctx):
                          width="stretch", height=280,
                          column_config={"Last Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm")})
     with c_cname:
-        st.subheader("CNAME chains")
+        ui.section("CNAME chains", mine["Hostname"].nunique() if not mine.empty else 0)
         if mine.empty:
             st.caption("No CNAME records in the analysis window.")
         else:
@@ -370,7 +433,7 @@ def render_profile(ctx):
 
     c_cert, c_hist = st.columns(2)
     with c_cert:
-        st.subheader("Newest certificates")
+        ui.section("Newest certificates", certs["Hash"].nunique() if "Hash" in certs else len(certs))
         if certs.empty:
             st.caption("No certificates in the analysis window.")
         else:
@@ -399,7 +462,7 @@ def render_profile(ctx):
             render_ja4x_notes(every, f"profile_ja4x_{domain}", title="**JA4X of this domain's certificates**",
                               empty="{count} JA4X value(s), none on a built-in list or unusual.", window_ssl=certs)
     with c_hist:
-        st.subheader("Latest Domain History changes")
+        ui.section("Latest Domain History changes")
         history = ds.dh[ds.dh["Domain"] == domain] if not ds.dh.empty else ds.dh
         render_history_cap_notice([domain], key="profile_history_rest")
         if history.empty:

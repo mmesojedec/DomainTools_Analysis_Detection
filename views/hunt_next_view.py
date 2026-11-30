@@ -12,7 +12,7 @@ from core.hunt_result import norm
 from core.next_steps import next_steps
 from core.pivots import top_leads
 from core.triage import STATUS_HELP, open_alerts, triage_counts
-from views import navigation
+from views import navigation, ui
 from views.hunt_actions import analyze_button, iris_button
 from views.pivot_view import dataset_pivots
 
@@ -26,13 +26,13 @@ def render_alert_decisions(alerts, verdicts):
                                             "(Domain profile). They are kept between runs, so a rerun shows what is "
                                             "still open. " + STATUS_HELP.replace("**", ""))
     columns = st.columns(5)
-    columns[0].metric("Open alerts", f"{counts['New'] + counts['Investigating']:,}",
+    ui.tile(columns[0], "Open alerts", f"{counts['New'] + counts['Investigating']:,}",
                       help="New and Investigating: still need a decision")
-    columns[1].metric("Investigating", f"{counts['Investigating']:,}")
-    columns[2].metric("Benign", f"{counts['Benign']:,}")
-    columns[3].metric("Malicious", f"{counts['Malicious']:,}", help="Confirmed bad; exported as confirmed indicators")
+    ui.tile(columns[1], "Investigating", f"{counts['Investigating']:,}")
+    ui.tile(columns[2], "Benign", f"{counts['Benign']:,}")
+    ui.tile(columns[3], "Malicious", f"{counts['Malicious']:,}", help="Confirmed bad; exported as confirmed indicators")
     malicious = [d for d, s in verdicts.items() if s == "Malicious"]
-    columns[4].metric("Domains marked malicious", f"{len(malicious):,}", help=", ".join(malicious) or None)
+    ui.tile(columns[4], "Domains marked malicious", f"{len(malicious):,}", help=", ".join(malicious) or None)
 
 
 def check_next(ctx, alerts):

@@ -23,7 +23,7 @@ from core.anonymizers import (
 )
 from core.intel_data import ISO2_TO_ISO3
 from integrations.enrichment import extract_iris_profile
-from views import navigation
+from views import navigation, ui
 from views.anonymizer_view import (
     CATEGORY_BADGES,
     COLUMN_CONFIG,
@@ -151,10 +151,10 @@ def _overview(ds):
         return
     flagged = anonymizer_rows(table)
     columns = st.columns(len(ANONYMIZER_CATEGORIES) + 2)
-    columns[0].metric("IPs checked", f"{len(table):,}")
+    ui.tile(columns[0], "IPs checked", f"{len(table):,}")
     for column, name in zip(columns[1:], ANONYMIZER_CATEGORIES):
-        column.metric(name if name != "Relay" else "Relays", int((flagged["Category"] == name).sum()))
-    columns[-1].metric("Shared exits", int(flagged.apply(shared_exit, axis=1).sum()) if not flagged.empty else 0,
+        ui.tile(column, name if name != "Relay" else "Relays", int((flagged["Category"] == name).sum()))
+    ui.tile(columns[-1], "Shared exits", int(flagged.apply(shared_exit, axis=1).sum()) if not flagged.empty else 0,
                        help="IOC value LOW or sharing HIGH: they identify the service, not the actor")
     if flagged.empty:
         st.success("VPNDB attributes none of the checked IPs to a VPN, proxy or Tor.")
@@ -327,10 +327,10 @@ def _crosscheck(ds):
         return
     exits = frame[frame["Pivot Value"].astype(bool)]
     c1, c2, c3 = st.columns(3)
-    c1.metric("Current Iris IPs checked", f"{len(frame):,}")
-    c2.metric("Strong pivots", int((frame["Pivot Value"] == "Strong pivot").sum()),
+    ui.tile(c1, "Current Iris IPs checked", f"{len(frame):,}")
+    ui.tile(c2, "Strong pivots", int((frame["Pivot Value"] == "Strong pivot").sum()),
               help="Exits VPNDB rates dedicated, or with 50 domains or fewer in Iris")
-    c3.metric("Iris / VPNDB disagree", int(frame["Disagreement"].astype(bool).sum()))
+    ui.tile(c3, "Iris / VPNDB disagree", int(frame["Disagreement"].astype(bool).sum()))
     for row in exits.to_dict("records"):
         st.markdown(f":{PIVOT_BADGES.get(row['Pivot Value'], 'gray')}-badge[{row['Pivot Value']}] `{row['IP']}` "
                     f"{row['Category']} {row['Provider']} · "

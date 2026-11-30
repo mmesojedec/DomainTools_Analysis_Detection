@@ -11,12 +11,13 @@ from core.intel_data import ISO2_TO_ISO3
 from core.network_intel import cdn_for_ip, cdn_fronting, find_origin_candidates, watchlisted_hosting
 from core.timeline import LANE_ORDER, build_domain_timeline
 from integrations.enrichment import extract_iris_profile
+from views import ui
 from views.common import chart, table
 from visualizations.network_graph import NODE_STYLE, build_graph_elements, graph_figure
 
 
 def _render_domain_timeline(ds, alerts):
-    st.subheader("Domain Story Timeline",
+    ui.section("Domain Story Timeline",
                  help="Registration, DNS changes, Domain History, and certificate events for one domain on a single swimlane chart. "
                       "The dashed orange line marks the registration date; use Previous / Next to step through events in order.")
     domains = list(ds.selected_domains)
@@ -79,7 +80,7 @@ def _timeline_navigator(timeline, domain, timezone):
 
 
 def _render_graph(correlation):
-    st.subheader("Infrastructure Graph",
+    ui.section("Infrastructure Graph",
                  help="Domains linked to the IPs, name servers, certificates, public keys, and trackers they share. CDN IPs and "
                       "large managed DNS providers are excluded. Click or lasso nodes to list their connections.")
     artifacts = correlation.artifacts
@@ -108,7 +109,7 @@ def _render_graph(correlation):
 
 
 def _render_clusters(correlation):
-    st.subheader("Infrastructure Clusters",
+    ui.section("Infrastructure Clusters",
                  help="Domains linked by a strong artifact (certificate, public key, tracker) or two weak ones (IP + name server).")
     if not correlation.clusters:
         st.success("No multi-domain infrastructure clusters detected among the selected domains.")
@@ -137,7 +138,7 @@ def _hosting_rows(ds):
 
 
 def _render_hosting(ds):
-    st.subheader("Hosting Footprint",
+    ui.section("Hosting Footprint",
                  help="Current hosting from Iris Investigate: countries, ASNs, ISPs, CDN fronting, and high-abuse hosting watchlist hits.")
     hosting = _hosting_rows(ds)
     if hosting.empty:
@@ -186,7 +187,7 @@ def _render_hosting(ds):
 
 
 def _render_origin_exposure(ds):
-    st.subheader("CDN Origin Exposure",
+    ui.section("CDN Origin Exposure",
                  help="For CDN-fronted domains, public non-CDN IPs seen in DNS history or certificate hostname events - possible origin servers.")
     rows = []
     for domain in ds.selected_domains:
@@ -208,7 +209,7 @@ def _render_origin_exposure(ds):
 
 
 def _render_domain_hopping(ds, hops):
-    st.subheader("Domain Hopping on Shared IPs",
+    ui.section("Domain Hopping on Shared IPs",
                  help="Which registrable domains used each IP over time. New domains appearing right after earlier ones go dark suggest takedown evasion.")
     observations = ds.ip_observations
     if observations.empty:

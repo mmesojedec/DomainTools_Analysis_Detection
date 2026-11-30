@@ -3,6 +3,7 @@ BGPDB tools."""
 import streamlit as st
 
 from core.lookup_queries import TOOLS, bgpdbq_command, build_lookup_queries, one_line, request_counts, tool_bundle
+from views import ui
 from views.common import selected_rows, selection_key
 
 TOOL_HELP = {
@@ -43,7 +44,7 @@ COLUMN_HELP = {
 
 
 def render_query_lens(collected, created=None):
-    st.subheader("Lookup queries", help="Every lookup this run made, rebuilt as queries you can run again in the "
+    ui.section("Lookup queries", help="Every lookup this run made, rebuilt as queries you can run again in the "
                                      "DomainTools (Iris Investigate and IrisQL included), DNSDB, VPNDB and BGPDB tools to check or extend a finding. Paging is left out of the "
                                      "commands.")
     queries = build_lookup_queries(collected, created)
@@ -56,7 +57,7 @@ def render_query_lens(collected, created=None):
 @st.fragment
 def _render_query_tables(queries, tools):
     """A fragment: picking a tool, filtering or selecting rows reruns only this part, not the whole app."""
-    st.subheader("Lookups by tool", help="IrisQL, CertsQL, DomainTools Iris, API, Certificates, DNSDB Scout, VPNDB and BGPDB. Pick a "
+    ui.section("Lookups by tool", help="IrisQL, CertsQL, DomainTools Iris, API, Certificates, DNSDB Scout, VPNDB and BGPDB. Pick a "
                                          "tool, then select rows to copy only their queries and commands.")
     queries = queries.assign(Requests=request_counts(queries))
     counts = queries.groupby("Tool").size()

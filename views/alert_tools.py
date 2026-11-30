@@ -12,6 +12,7 @@ from core.helpers import md_escape
 from core.intel_data import MITRE_TACTICS, RULE_METADATA, SEVERITY_COLORS, SEVERITY_ORDER, TACTIC_ORDER
 from core.persistence import add_suppression, remove_suppression
 from core.triage import STATUS_HELP, STATUSES
+from views import ui
 from views.common import chart, table
 
 _TECHNIQUE_RE = re.compile(r"\b(T\d{4})(?:\.(\d{3}))?\b")
@@ -36,7 +37,7 @@ def render_alert_overview(alerts):
     """Heatmap (domain x category) and ATT&CK views. Returns the selected (domain, category) cells."""
     if alerts.empty:
         return set()
-    st.markdown("#### Alert Overview",
+    ui.section("Alert Overview",
                 help="Click or box-select heatmap cells to filter the detections table below. Double-click to clear.")
     tab_heat, tab_mitre = st.tabs(["Alert Heatmap (click to filter)", "MITRE ATT&CK"])
     with tab_heat:
@@ -244,10 +245,10 @@ def render_run_diff(view):
             st.caption(f"The previous run's alerts were saved with the '{previous_window}' window (now '{current_window}'), "
                        "so some 'new' alerts may only reflect the different window.")
         col1, col2, col3, col4 = st.columns(4)
-        col1.metric("New Alerts", new_alerts)
-        col2.metric("Resolved Alerts", resolved)
-        col3.metric("Artifacts Added", added)
-        col4.metric("Artifacts Removed", removed)
+        ui.tile(col1, "New Alerts", new_alerts)
+        ui.tile(col2, "Resolved Alerts", resolved)
+        ui.tile(col3, "Artifacts Added", added)
+        ui.tile(col4, "Artifacts Removed", removed)
         if not diff.empty:
             counts = diff.groupby(["Domain", "Artifact", "Change"]).size().reset_index(name="Count")
             fig = px.bar(counts, x="Domain", y="Count", color="Artifact", pattern_shape="Change", barmode="stack",

@@ -657,6 +657,11 @@ def outside_window():
 def _window_banner():
     """The window banner now; the count of detections outside the window fills in after the rest of the page."""
     render_window_banner(CTX.ds)
+    _outside_window_slot()
+
+
+def _outside_window_slot():
+    """A slot for the detections outside the analysis window, filled after the rest of the page (slow)."""
     if CTX.ds.window.is_all_time:
         return
     slot = st.empty()
@@ -771,7 +776,7 @@ PAGE_FUNCTIONS = {
     "certsql": render_certsql_page,
     "dnsdb_search": render_dnsdb_page,
     "recent": lambda: render_recent_page(CTX.timezone, page_history),
-    "summary": data_page(lambda: render_summary(CTX, _window_banner)),
+    "summary": data_page(lambda: render_summary(CTX, lambda: render_window_banner(CTX.ds), _outside_window_slot)),
     "profile": data_page(lambda: render_profile(CTX)),
     "cert_profile": data_page(lambda: render_cert_profile(CTX.ds, CTX.view.active)),
     "ip_profile": data_page(lambda: render_ip_profile(CTX)),

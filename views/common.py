@@ -1,6 +1,5 @@
 """Shared Streamlit rendering helpers for all dashboard views."""
 import hashlib
-import html
 
 import pandas as pd
 import streamlit as st
@@ -157,18 +156,12 @@ def metric_slots(count, width=190):
     return [row.container(width=width) for _ in range(count)]
 
 
-def metric(container, label, value, note=None, help=None):
-    """
-    A metric whose text is never cut off: st.metric for a short value (a number), with `note` as a caption under it;
-    a longer value (text such as a policy state or a date range) is drawn the same size but wraps.
-    """
-    value = "–" if value is None else str(value)
-    if len(value) <= 9:
-        container.metric(label, value, help=help)
-    else:
-        container.markdown(f"<span style='font-size:0.875rem'>{html.escape(label)}</span>", help=help,
-                           unsafe_allow_html=True)
-        container.markdown(f"<div style='font-size:1.4rem;line-height:1.25;overflow-wrap:break-word;hyphens:auto'>"
-                           f"{html.escape(value)}</div>", unsafe_allow_html=True)
-    if note:
-        container.caption(note)
+def metric(container, label, value, note=None, help=None, tone=None):
+    """A stat tile (views.ui) whose text is never cut off: a long value (a policy state, a date range) is drawn
+    smaller and wraps; `note` goes under it (a Streamlit ":colour-badge[text]" becomes a pill)."""
+    import re
+
+    from views import ui
+    badge = re.fullmatch(r":(\w+)-badge\[(.*)\]", str(note or "").strip())
+    note = ui.pill(badge.group(2), badge.group(1)) if badge else note
+    ui.tile(container, label, value, help=help, note=note, tone=tone)

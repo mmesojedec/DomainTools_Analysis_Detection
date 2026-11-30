@@ -5,7 +5,7 @@ BGPDB and VPNDB returned for it, the names and domains seen on it, and Analyze f
 import streamlit as st
 
 from core.address_targets import address_targets, names_on, related_domains, target_table
-from views import navigation
+from views import navigation, ui
 from views.hunt_actions import analyze_button
 
 HELP = ("Each IP address or CIDR range you entered, looked up in every source that takes addresses: passive DNS "
@@ -19,7 +19,7 @@ def render_address_targets(ds, targets, high_risk=70):
     """Nothing when the run has no IP or CIDR target."""
     if not address_targets(targets):
         return
-    st.subheader("IP and range targets", help=HELP)
+    ui.section("IP and range targets", help=HELP)
     table = target_table(ds, targets, high_risk)
     picked = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
                           key="address_targets_table", column_config={

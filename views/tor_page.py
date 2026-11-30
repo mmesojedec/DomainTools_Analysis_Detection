@@ -9,6 +9,7 @@ import streamlit as st
 
 from core import bgp
 from core.anonymizers import tor_tables
+from views import ui
 from views.anonymizer_view import _empty
 from views.common import chart
 
@@ -110,7 +111,7 @@ def _tor_network(ds):
     for column, (label, key) in zip(columns, (("Relays", "relays"), ("Exit relays", "exitRelays"),
                                               ("Exit addresses", "exitAddresses"), ("Exit networks", "exitNetworks"),
                                               ("New exits (30 d)", "newExitRelays30d"))):
-        column.metric(label, f"{counts.get(key, 0):,}")
+        ui.tile(column, label, f"{counts.get(key, 0):,}")
     concentration = overview.get("concentration") or {}
     if concentration:
         st.caption(f"The 5 largest networks carry {concentration.get('top5Networks', 0):.0%} of all Tor exit traffic, "

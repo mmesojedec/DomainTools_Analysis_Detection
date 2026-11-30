@@ -19,7 +19,7 @@ from core.helpers import is_ip_address, md_escape
 from core.intel_data import DEVICE_JA4X, DUAL_USE_JA4X, KNOWN_JA4X
 from core.self_signed import SEVERITIES, self_signed_certificates
 from integrations.certificates import fetch_certsql
-from views import navigation
+from views import navigation, ui
 from views.common import chart, empty_state, explainer, metric, metric_slots, table
 from views.hunt_actions import certificate_actions
 from views.query_editor import set_query
@@ -112,7 +112,7 @@ def san_treemap_records(unique_certs, max_certs=TREEMAP_CERTS, max_sans=TREEMAP_
 def _render_overview(ds, unique_certs):
     san_records, capped = san_treemap_records(unique_certs)
     if san_records:
-        st.markdown("#### SAN Sprawl Hierarchy (Treemap)",
+        ui.section("SAN Sprawl Hierarchy (Treemap)",
                     help="Target domains ➔ certificate hashes ➔ bundled SANs. Box size is the number of SANs. Per "
                          f"domain, the {TREEMAP_CERTS} certificates with the most SANs are drawn, each with up to "
                          f"{TREEMAP_SANS} SANs; the rest are grouped into one \"+N more\" box each.")
@@ -126,7 +126,7 @@ def _render_overview(ds, unique_certs):
         chart(fig, height=450)
 
     st.divider()
-    st.markdown("#### Hostname ➔ Cert ➔ IP Infrastructure Flow",
+    ui.section("Hostname ➔ Cert ➔ IP Infrastructure Flow",
                 help="Observed hostnames ➔ certificate SHA256 fingerprints ➔ IP nodes, with step navigation.")
     if ds.cert_hostnames.empty:
         st.info("No Hostname Event telemetry available for selected domains.")
@@ -135,12 +135,12 @@ def _render_overview(ds, unique_certs):
 
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown("#### Certificate Authority (CA) Distribution", help="Issuing CAs across historical and active certificates.")
+        ui.section("Certificate Authority (CA) Distribution", help="Issuing CAs across historical and active certificates.")
         counts = unique_certs["Issuer"].fillna("Unknown").value_counts().reset_index()
         counts.columns = ["Issuer", "Count"]
         chart(px.pie(counts, names="Issuer", values="Count", hole=0.4, title="Issuing CAs"), height=320)
     with col2:
-        st.markdown("#### Data Source Coverage", help="Certificates retrieved from the Cert API, Iris Investigate, and Domain History.")
+        ui.section("Data Source Coverage", help="Certificates retrieved from the Cert API, Iris Investigate, and Domain History.")
         counts = unique_certs["Source"].value_counts().reset_index()
         counts.columns = ["Source", "Count"]
         chart(px.pie(counts, names="Source", values="Count", hole=0.4, title="Certificates by Data Source"), height=320)
@@ -149,7 +149,7 @@ def _render_overview(ds, unique_certs):
 
 
 def _render_wildcards(unique_certs):
-    st.markdown("#### Wildcard Certificates",
+    ui.section("Wildcard Certificates",
                 help="Certificates whose Common Name or SANs include a wildcard (*.domain), covering any subdomain without per-host issuance.")
     rows = [{
         "Domain": cert.get("Domain"),
@@ -169,7 +169,7 @@ def _render_wildcards(unique_certs):
 
 
 def _render_health(ds, unique_certs, threats):
-    st.markdown("#### Executive Security & Hygiene Summary",
+    ui.section("Executive Security & Hygiene Summary",
                 help="Key reuse, self-signed instances, weak keys, CT compliance, and CAA authorization.")
     explainer("Understanding Cryptographic Hygiene & Health Metrics", """
 * **Total Certificates vs. Unique Public Keys:** fewer unique keys than certificates means key reuse across hosts or domains.
@@ -200,20 +200,28 @@ def _render_health(ds, unique_certs, threats):
     else:
         caa_label, caa_delta, caa_color = "No CAA Policy", "Unprotected", "gray"
 
-    m1, m2, m3, m4, m5, m6 = st.columns(6)
-    m1.metric("Total Certificates", total)
-    m2.metric("Unique Public Keys", uniq_keys)
-    m3.metric("Self-Signed Certs", self_signed, delta="Warning" if self_signed else "Clean", delta_color="inverse")
-    m4.metric("Weak Keys", weak, delta="Critical" if weak else "Clean", delta_color="inverse")
-    m5.metric("Missing CT SCTs", missing_scts, delta="Non-Compliant" if missing_scts else "Clean", delta_color="inverse")
-    metric(m6, "CAA Compliance", caa_label, note=f":{caa_color}-badge[{caa_delta}]")
+    caa_tone = {"red": "bad", "green": "good"}.get(caa_color, "neutral")
+
+    def flagged(count, word):
+        return ui.pill(word if count else "Clean", "bad" if count else "good")
+
+    ui.show(ui.stats([
+        ui.stat("Total certificates", f"{total:,}"),
+        ui.stat("Unique public keys", f"{uniq_keys:,}"),
+        ui.stat("Self-signed", f"{self_signed:,}", tone="warn" if self_signed else None,
+                note=flagged(self_signed, "Warning")),
+        ui.stat("Weak keys", f"{weak:,}", tone="bad" if weak else None, note=flagged(weak, "Critical")),
+        ui.stat("Missing CT SCTs", f"{missing_scts:,}", tone="warn" if missing_scts else None,
+                note=flagged(missing_scts, "Non-compliant")),
+        ui.stat("CAA compliance", caa_label, tone=caa_tone if caa_tone != "neutral" else None,
+                note=ui.pill(caa_delta, caa_tone))]))
     every = getattr(ds, "ssl_all_utc", None)
     render_ja4x_notes(every if every is not None and not every.empty else unique_certs, "cert_health_ja4x",
                       window_ssl=unique_certs)
 
 
 def _render_validity(unique_certs, short_lived_days):
-    st.markdown("#### Certificate Validity Lifelines & History",
+    ui.section("Certificate Validity Lifelines & History",
                 help="Validity timeline per certificate lane: rotation velocity, renewal cadence, and ephemeral deployment.")
     explainer("Understanding Certificate Lifespans", f"""
 * **Lifetimes are shrinking by design:** the CA/B Forum maximum for public certificates is 200 days from March 2026,
@@ -255,7 +263,7 @@ def _render_validity(unique_certs, short_lived_days):
     chart(fig, height=max(400, len(lanes) * 35 + 100))
 
     st.divider()
-    st.markdown(f"#### Short-Lived Certificates (Duration <= {int(short_lived_days)} Days)",
+    ui.section(f"Short-Lived Certificates (Duration <= {int(short_lived_days)} Days)",
                 help="Informational: short lifetimes are normal for automated renewal and are not used in risk scores or DIF.")
     short_lived = gantt[pd.to_numeric(gantt["Duration_Display"], errors="coerce") <= short_lived_days]
     if short_lived.empty:
@@ -268,7 +276,7 @@ def _render_validity(unique_certs, short_lived_days):
 
 
 def _render_keys(unique_certs):
-    st.markdown("#### Cryptographic Cipher Suite & Key Topography")
+    ui.section("Cryptographic Cipher Suite & Key Topography")
     explainer("Understanding SSL Validation Levels (DV vs. OV vs. EV)", """
 * **DV (Domain Validation):** domain control only, fully automated; the most abused tier for phishing and disposable endpoints.
 * **OV (Organization Validation):** domain control plus verification of the operating organization.
@@ -297,7 +305,7 @@ def _render_keys(unique_certs):
 
 
 def _render_key_reuse(unique_certs):
-    st.markdown("#### Cryptographic Attribution & Reuse Matrix",
+    ui.section("Cryptographic Attribution & Reuse Matrix",
                 help="Shared public key hashes, Subject Key IDs, or certificate hashes across distinct domains.")
     explainer("Understanding Cryptographic Attribution & Key Reuse", """
 * **Public Key Hash (SHA-256):** two domains sharing a public key hash were signed with the same private key — strong evidence of common management.
@@ -457,7 +465,7 @@ def render_ja4x_notes(ssl, key, title="**JA4X** · how the certificates were gen
 
 
 def _render_ja4x(unique_certs):
-    st.markdown("#### JA4X: how the certificates were generated",
+    ui.section("JA4X: how the certificates were generated",
                 help="JA4X fingerprints the layout of a certificate (issuer and subject attribute types, extensions), "
                      "not its names or key. The same JA4X means the same tool or template made the certificates.")
     explainer("Reading JA4X", f"""
@@ -528,7 +536,7 @@ def _render_ja4x(unique_certs):
 
 
 def _render_geo(unique_certs):
-    st.markdown("#### Subject vs. Issuer Geographic Profiling",
+    ui.section("Subject vs. Issuer Geographic Profiling",
                 help="Certificate Subject country vs. issuing CA country, to spot jurisdictional evasion.")
     explainer("Understanding Geographic & Organizational Profiling", """
 * **Subject Country:** declared jurisdiction of the certificate owner.
@@ -551,7 +559,7 @@ def _render_geo(unique_certs):
 
 
 def _render_eku(unique_certs):
-    st.markdown("#### Extended Key Usage (EKU) & Functional Capabilities",
+    ui.section("Extended Key Usage (EKU) & Functional Capabilities",
                 help="Server Auth, Client Auth, Code Signing, and S/MIME roles that reveal non-standard capabilities.")
     explainer("Understanding Extended Key Usage (EKU) Roles", """
 * **Server Authentication (1.3.6.1.5.5.7.3.1):** identifies an HTTPS server to clients.
@@ -573,7 +581,7 @@ def _render_eku(unique_certs):
 
 
 def _render_policies(unique_certs):
-    st.markdown("#### Certificate Policy OIDs & CA Compliance",
+    ui.section("Certificate Policy OIDs & CA Compliance",
                 help="Certificate Policy OIDs and CPS URIs indicating validation rigor.")
     explainer("Decoding Certificate Policy OIDs (CA/B Forum & Major CAs)",
               "| Policy OID | Meaning |\n| :--- | :--- |\n" + "\n".join(f"| `{oid}` | {name} |" for oid, name in OID_POLICY_MAP.items()))
@@ -610,7 +618,7 @@ def _caa_status_style(val):
 
 
 def _render_caa(ds, unique_certs):
-    st.markdown("#### Certification Authority Authorization (CAA) Audit Matrix",
+    ui.section("Certification Authority Authorization (CAA) Audit Matrix",
                 help="CAA policies from passive DNS / Domain History compared against observed certificate issuers.")
     explainer("Understanding CAA Records & Policy Enforcement (RFC 8659)", """
 * **Purpose:** CAA records list the CAs allowed to issue for a domain (e.g. `0 issue "digicert.com"`).
@@ -668,7 +676,7 @@ def _render_caa(ds, unique_certs):
 
 
 def _render_ct_logs(ds, unique_certs):
-    st.markdown("#### Live Certificate Transparency (CTL) Telemetry",
+    ui.section("Live Certificate Transparency (CTL) Telemetry",
                 help="CT log ingestion timestamps, log hosts, and submission working hours.")
     explainer("Understanding Certificate Transparency (CT) Telemetry", """
 * **Public CT Logs:** CAs submit every publicly trusted TLS certificate to append-only logs (Google, Cloudflare, DigiCert, and others).
@@ -694,7 +702,7 @@ def _render_ct_logs(ds, unique_certs):
 
 
 def _render_bare_ip(unique_certs):
-    st.markdown("#### IP Certificates & Command/Control (C2) Indicators",
+    ui.section("IP Certificates & Command/Control (C2) Indicators",
                 help="Certificates issued to raw IPv4/IPv6 addresses instead of domain names.")
     explainer("Understanding Bare-IP Certificates (C2 Indicators)", """
 * **Why it's abnormal:** public websites almost always use certificates for domain names.
@@ -750,7 +758,7 @@ def _self_signed_card(row):
 
 
 def _render_self_signed(ds, unique_certs):
-    st.markdown("#### Self-Signed Certificates",
+    ui.section("Self-Signed Certificates",
                 help="Certificates whose subject is their own issuer: no public CA vouches for them.")
     explainer("Understanding self-signed certificates and their severity", """
 A self-signed certificate is signed by its own key instead of a public Certificate Authority, so browsers do not trust
@@ -774,7 +782,7 @@ Each certificate also raises the *Self-Signed Certificate Detected* alert (High)
         return
     counts = certs["Severity"].value_counts()
     for column, severity in zip(st.columns(len(SEVERITIES)), SEVERITIES):
-        column.metric(severity, int(counts.get(severity, 0)))
+        ui.tile(column, severity, int(counts.get(severity, 0)))
     for _, row in certs.head(SELF_SIGNED_CARDS).iterrows():
         _self_signed_card(row)
     if len(certs) > SELF_SIGNED_CARDS:
@@ -824,7 +832,7 @@ def _render_field_breakdown(ds):
     from core import cert_profile as cp
     from views.cert_profile_view import open_button
     certs = cp.certificates(ds.ssl)
-    st.markdown("#### Field breakdown", help="Per X.509 field across the run's certificates (each counted once): how "
+    ui.section("Field breakdown", help="Per X.509 field across the run's certificates (each counted once): how "
                                              "often the Certificate API filled it, how many distinct values it has, the "
                                              "most common one and values only one certificate has.")
     explainer("Reading the field breakdown", """
@@ -861,7 +869,7 @@ def _render_families(ds):
     from core import cert_shape as shape
     from views.cert_profile_view import open_button
     certs = cp.certificates(ds.ssl)
-    st.markdown("#### Certificate families", help="A certificate's shape is how it was made, leaving out who it is "
+    ui.section("Certificate families", help="A certificate's shape is how it was made, leaving out who it is "
                                                   "for: issuer, key, validity band, extension layout, extended key "
                                                   "usage, policy, serial length, SAN profile, self-signed and "
                                                   "signature algorithm. Certificates with every known trait equal "
@@ -918,7 +926,7 @@ def _render_families(ds):
                                       key="cert_family_member")
             if digest:
                 open_button(digest, key="cert_family_open", container=c_open)
-    st.markdown("#### Anomalies across the run", help="Every certificate's findings against the run's other "
+    ui.section("Anomalies across the run", help="Every certificate's findings against the run's other "
                                                        "certificates. The Certificate profile shows them under the "
                                                        "fields they concern.")
     if found.empty:

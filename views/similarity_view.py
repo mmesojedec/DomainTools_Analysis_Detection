@@ -10,6 +10,7 @@ import streamlit as st
 from core import similarity as sim
 from core.persistence import load_all_runs, load_settings, save_setting
 from core.triage import domain_verdicts, load_triage
+from views import ui
 from views.common import chart, table
 from views.idn_display import display_name
 
@@ -84,10 +85,10 @@ def render_similarity_page(ctx):
     shown = sim.passing(pairs, threshold, min_rare)
     groups = sim.clusters(pairs, sorted(feats), threshold, min_rare)
     cols = st.columns(4)
-    cols[0].metric("Domains compared", f"{len(feats):,}")
-    cols[1].metric("Pairs scored", f"{len(pairs):,}", help=f"Pairs with data in at least {sim.MIN_GROUPS} groups")
-    cols[2].metric("Similar pairs", f"{len(shown):,}")
-    cols[3].metric("Clusters", f"{len(groups):,}", help="Groups of 2+ domains")
+    ui.tile(cols[0], "Domains compared", f"{len(feats):,}")
+    ui.tile(cols[1], "Pairs scored", f"{len(pairs):,}", help=f"Pairs with data in at least {sim.MIN_GROUPS} groups")
+    ui.tile(cols[2], "Similar pairs", f"{len(shown):,}")
+    ui.tile(cols[3], "Clusters", f"{len(groups):,}", help="Groups of 2+ domains")
     tabs = st.tabs(TABS, key="similarity_tab", on_change="rerun")
     renders = (lambda: _pairs(shown, pairs), lambda: _matrix(pairs, feats, groups), lambda: _clusters(groups, pairs, feats, counts),
                lambda: _earlier(ctx, feats, counts), lambda: _learn(pairs))

@@ -19,6 +19,7 @@ from core.api_usage import (
     target_stats,
 )
 from integrations.account import known_products
+from views import ui
 from views.api_usage_view import service_quotas
 from views.collection_progress import clock
 from views.common import chart, metric_slots, table
@@ -69,7 +70,7 @@ def render_overview(statuses, progress_rows=None):
         metrics.append(("Collection time", clock(seconds), "From the first lookup to the last of the last Analyze "
                                                            "in this session" + (f". Slowest: {slow}" if slow else "")))
     for col, (name, value, help_text) in zip(metric_slots(len(metrics)), metrics):
-        col.metric(name, value, help=help_text)
+        ui.tile(col, name, value, help=help_text)
     if stats["Errors"] or stats["Partial"]:
         st.caption(f":red[{stats['Errors']:,} failed] · :orange[{stats['Partial']:,} partial]: see the *Needs "
                    "attention* tab.")

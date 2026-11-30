@@ -29,6 +29,7 @@ from core.query_breakdown import concentration, iris_summary, monthly, risk_band
 from core.query_watch import add_watch, check_watch, list_watches, remove_watch
 from core.use_cases import PROFILES_SETTING, find_case
 from integrations.enrichment import fetch_irisql
+from views import ui
 from views.analyze_selection import hunt_parent, render_analyze_selection
 from views.common import chart
 from views.query_editor import query_actions, query_editor, set_query
@@ -247,7 +248,7 @@ def _narrowing_buttons(query):
 
 def _render_results(state):
     result = state["result"]
-    st.subheader("Results", help="The query these results came from is under *Last search* above; edit the query and "
+    ui.section("Results", help="The query these results came from is under *Last search* above; edit the query and "
                                  "search again to change them.")
     if result.error:
         st.error(f"Iris Investigate: {result.error}" + (f" ({len(result.data):,} domains fetched before it)"
@@ -260,10 +261,10 @@ def _render_results(state):
             return
     total = result.extras.get("total") or 0
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Matching domains in Iris", f"{total:,}")
-    c2.metric("Fetched", f"{len(result.data):,}")
-    c3.metric("Hosting IPs", f"{len(state['ips']):,}")
-    c4.metric("Iris queries", "cached" if result.cached_at else f"{result.extras.get('pages', 1):,}",
+    ui.tile(c1, "Matching domains in Iris", f"{total:,}")
+    ui.tile(c2, "Fetched", f"{len(result.data):,}")
+    ui.tile(c3, "Hosting IPs", f"{len(state['ips']):,}")
+    ui.tile(c4, "Iris queries", "cached" if result.cached_at else f"{result.extras.get('pages', 1):,}",
               help="From the lookup cache: this search was run before within the cache lifetime." if result.cached_at
               else None)
     if result.truncated:

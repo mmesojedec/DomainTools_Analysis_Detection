@@ -12,6 +12,7 @@ from core.ja4x import note as ja4x_note
 from core.offline import format_size
 from core.timezone import format_in_tz
 from integrations.cache import cache_ttl, cache_usage, group_ttl
+from views import ui
 from views.common import (
     capped_table,
     clean_strings,
@@ -39,7 +40,7 @@ def _join_list(value):
 def _render_txt(ds):
     if ds.txt_apps.empty:
         return
-    st.subheader("Raw TXT Records")
+    ui.section("Raw TXT Records")
     cols = ["Domain", "Source", "Application / Tag", "Category", "First Seen", "Last Seen", "Query Count", "Lifespan (Days)", "Original Payload"]
     view = ds.txt_apps[[c for c in cols if c in ds.txt_apps.columns]].rename(columns={
         "Domain": "Domain / IP",
@@ -52,7 +53,7 @@ def _render_txt(ds):
 def _render_certs(ds):
     if ds.ssl.empty:
         return
-    st.subheader("Raw Certificate Logs")
+    ui.section("Raw Certificate Logs")
     view = ds.ssl[[c for c in CERT_COLUMNS if c in ds.ssl.columns]].copy()
     if "JA4X" in view.columns:   # what the fingerprint says: a known tool or device, or a code-generated layout
         view.insert(view.columns.get_loc("JA4X") + 1, "JA4X Note", view["JA4X"].map(ja4x_note))
@@ -84,7 +85,7 @@ def _render_certs(ds):
 def _render_domain_history(ds):
     if ds.dh.empty:
         return
-    st.subheader("Domain History Logs")
+    ui.section("Domain History Logs")
     render_history_cap_notice(ds.selected_domains, key="raw_history_rest")
     time_col = f"Timestamp ({ds.timezone})"
     base = ds.dh[["Domain", "Date", "Field", "Before", "After", "Day of Week", "Days Since Previous Event"]].copy()
@@ -99,7 +100,7 @@ def _render_domain_history(ds):
 def _render_pdns(ds):
     if ds.pdns.empty:
         return
-    st.subheader("Passive DNS Logs")
+    ui.section("Passive DNS Logs")
     cols = [c for c in PDNS_COLUMNS if c in ds.pdns.columns]
     base = clean_strings(format_datetime_columns(ds.pdns[cols].copy(), ["First Seen", "Last Seen"]))
     expanded = expand_multiline_rows(base, split_cols=["Value"], blank_cols=[c for c in cols if c != "Value"])
@@ -115,7 +116,7 @@ def _render_vpndb(ds):
     raw = ds.vpndb_raw
     if raw is None or raw.empty:
         return
-    st.subheader("VPNDB Responses", help="Every VPNDB answer of the run as received, one row per lookup. Select one to "
+    ui.section("VPNDB Responses", help="Every VPNDB answer of the run as received, one row per lookup. Select one to "
                                          "see it as tables: its fields, then each list it holds (the bulk results, "
                                          "a range's addresses, an exit's weekly history ...). Lookup queries → VPNDB has "
                                          "the requests to send again.")
@@ -164,7 +165,7 @@ def _render_bgpdb(ds):
     raw = getattr(ds, "bgp_raw", None)
     if raw is None or raw.empty:
         return
-    st.subheader("BGPDB Responses", help="Every BGPDB answer of the run as received, one row per lookup (ip, route, "
+    ui.section("BGPDB Responses", help="Every BGPDB answer of the run as received, one row per lookup (ip, route, "
                                          "asn, prefix). Select one to see its records as a table. Lookup queries → "
                                          "BGPDB has the bgpdbq and curl commands to send them again; the BGP page reads "
                                          "them as findings and visuals.")
@@ -190,7 +191,7 @@ def _render_bgpdb(ds):
 
 
 def render_raw_lens(ds):
-    st.subheader("Records",
+    ui.section("Records",
                 help="Full raw logs with untruncated payloads and timezone-aligned timestamps.")
     _render_txt(ds)
     _render_certs(ds)

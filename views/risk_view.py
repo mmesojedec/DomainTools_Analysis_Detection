@@ -13,7 +13,7 @@ from core.rule_catalog import COLUMN_GUIDE, CONFIDENCE_LEVELS, SEVERITY_LEVELS, 
 from core.similarity import closest_dif
 from core.timezone import apply_tz_shift
 from core.triage import STATUS_COLORS, STATUS_HELP, STATUSES, load_triage, rule_feedback, set_status
-from views import navigation
+from views import navigation, ui
 from views.alert_tools import (
     apply_first_detected,
     render_alert_filters,
@@ -22,7 +22,7 @@ from views.alert_tools import (
     render_run_diff,
     render_suppression_manager,
 )
-from views.common import chart, metric, table
+from views.common import chart, table
 
 SANKEY_PALETTE = [DT_BLUE, DT_GREEN, DT_ORANGE, "#E13A3E", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7"]
 SEVERITY_LABEL_COLORS = {"Critical": "red", "High": "orange", "Medium-High": "orange", "Medium": "violet", "Low": "blue"}
@@ -43,26 +43,35 @@ def shown_vectors(profiles):
     return [c for c in VECTOR_COLUMNS if c in profiles.columns and profiles[c].notna().any()]
 
 
-def render_kpi_banner(profiles, high_risk_cutoff):
+def kpi_tiles(profiles, high_risk_cutoff):
+    """Max risk, high-risk domains, unique DIFs and the primary threat driver as stat tiles ([] without profiles)."""
     if profiles.empty:
-        return
+        return []
     max_risk = profiles["Unified Risk"].max()
     high_risk_cnt = int((profiles["Unified Risk"] >= high_risk_cutoff).sum())
     tot_doms = len(profiles)
     top_vector = profiles[shown_vectors(profiles)].mean().idxmax()
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Max Digital Risk", f"{max_risk} / 100", delta="Critical" if max_risk >= high_risk_cutoff else "Low/Med",
-              delta_color="inverse", help="The highest computed Unified Risk Score across all analyzed domains.")
-    k2.metric("High-Risk Domains", f"{high_risk_cnt} of {tot_doms}",
-              delta=f"{round((high_risk_cnt / tot_doms) * 100)}% of target list" if tot_doms else "0%",
-              delta_color="inverse" if high_risk_cnt else "normal",
-              help=f"Number of domains with a Unified Risk Score >= {high_risk_cutoff}.")
-    k3.metric("Unique Infrastructure Profiles", profiles["DIF Fingerprint"].nunique(),
-              help="Count of unique DIF Fingerprints. Fewer unique DIFs than domains suggests shared campaign infrastructure.")
-    metric(k4, "Primary Threat Driver", top_vector,
-           help="The threat vector contributing the highest average score across the investigated domains.")
-    st.divider()
+    share = high_risk_cnt / tot_doms if tot_doms else 0
+    return [
+        ui.stat("Max digital risk", f"{max_risk:.0f}", "/ 100", tone=ui.score_tone(max_risk, high=high_risk_cutoff),
+                share=max_risk / 100, note=ui.pill("Critical" if max_risk >= high_risk_cutoff else "Low / medium",
+                                                   "bad" if max_risk >= high_risk_cutoff else "good"),
+                help="The highest computed Unified Risk Score across all analyzed domains."),
+        ui.stat("High-risk domains", f"{high_risk_cnt}", f"of {tot_doms}", tone="bad" if high_risk_cnt else "good",
+                share=share, note=f"{round(share * 100)}% of the target list",
+                help=f"Number of domains with a Unified Risk Score >= {high_risk_cutoff}."),
+        ui.stat("Unique DIF fingerprints", f"{profiles['DIF Fingerprint'].nunique():,}",
+                f"of {tot_doms}", help="Count of unique DIF Fingerprints. Fewer unique DIFs than domains suggests "
+                                       "shared campaign infrastructure."),
+        ui.stat("Primary threat driver", top_vector,
+                help="The threat vector contributing the highest average score across the investigated domains.")]
+
+
+def render_kpi_banner(profiles, high_risk_cutoff):
+    tiles = kpi_tiles(profiles, high_risk_cutoff)
+    if tiles:
+        ui.show(ui.stats(tiles))
 
 
 def radar_figure(profiles, grid="rgba(255, 255, 255, 0.2)"):
@@ -82,13 +91,13 @@ def radar_figure(profiles, grid="rgba(255, 255, 255, 0.2)"):
 def _render_profiles(profiles):
     col_rad, col_ledg = st.columns([1.2, 1.3])
     with col_rad:
-        st.markdown("#### Digital Risk Vector Profile",
+        ui.section("Digital Risk Vector Profile",
                     help="Radar chart mapping domain risk across its dimensions; BGP Routing appears when BGPDB "
                          "answered for the run's hosting IPs (a domain without BGPDB data shows 0 there).")
         chart(radar_figure(profiles), height=380)
 
     with col_ledg:
-        st.markdown("#### Infrastructure Fingerprints (DIF)",
+        ui.section("Infrastructure Fingerprints (DIF)",
                     help="Encodes hosting type, TLS validation tier, CA, validity, key size, app footprint, and a configuration hash.")
         st.caption(
             "**DIF** is a composite infrastructure signature summarizing each domain's hosting architecture, TLS certificate "
@@ -343,7 +352,7 @@ def _render_risk_sankey(risk):
 
 
 def _render_risk_evidence(risk):
-    st.subheader("Domain Risk Evidence (Scores & Threats)",
+    ui.section("Domain Risk Evidence (Scores & Threats)",
                  help="DomainTools risk scores by component (Proximity, Phishing, Malware, Spam) with mapped evidence tags, from the Iris Investigate records of the run.")
     tab_bar, tab_radar, tab_sankey = st.tabs(["Score Comparison (Bar)", "Threat Profile (Radar)", "Attribution Flow (Sankey)"])
     with tab_bar:
@@ -363,7 +372,7 @@ def _render_risk_evidence(risk):
     with tab_sankey:
         _render_risk_sankey(risk)
 
-    st.markdown("#### Risk Components & Evidence Details",
+    ui.section("Risk Components & Evidence Details",
                 help="Component-specific risk scores, threats, and raw evidence flags.")
     detail_df = risk[risk["Component"] != "Overall Risk"]
     if not detail_df.empty:

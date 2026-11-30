@@ -5,6 +5,7 @@ import streamlit as st
 from config import HOSTNAME_NEW_DAYS
 from core.helpers import md_escape
 from core.hostnames import FLAG_HELP
+from views import ui
 from views.common import capped_table, metric_slots, selected_rows, selection_key
 
 DATE_COLUMNS = ["First Certificate", "Latest Certificate", "Certificate Expires", "pDNS First Seen", "pDNS Last Seen"]
@@ -49,7 +50,7 @@ def render_hostname_lens(ds):
                (f"New ({HOSTNAME_NEW_DAYS} days)", int(flags.str.contains("New").sum())),
                ("Sensitive name", int(flags.str.contains("Sensitive").sum()))]
     for col, (label, value) in zip(metric_slots(len(metrics)), metrics):
-        col.metric(label, value, help=FLAG_HELP.get(label.split(" (")[0]))
+        ui.tile(col, label, value, help=FLAG_HELP.get(label.split(" (")[0]))
     _render_inventory_table(ds, inventory, flags)
 
 
@@ -86,7 +87,7 @@ def _render_inventory_table(ds, inventory, flags):
 def _render_certificate_links(ds, hostnames, selected):
     """Certificates of the selected hostnames (or of every hostname shown), with their hashes for a later lookup."""
     links = ds.hostname_certificates
-    st.subheader("Certificates by hostname", help="Each certificate that names a hostname, or carries the wildcard one "
+    ui.section("Certificates by hostname", help="Each certificate that names a hostname, or carries the wildcard one "
                                                    "level above it, with its hash for a lookup in another tool")
     if links is None or links.empty:
         st.info("No collected certificate with a hash names these hostnames.")

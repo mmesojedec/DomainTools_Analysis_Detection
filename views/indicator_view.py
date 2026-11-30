@@ -12,7 +12,7 @@ from core.helpers import is_ip_address
 from core.hunt_plan import alert_mentions
 from core.seen import normalize, search_runs
 from core.triage import open_alerts
-from views import navigation
+from views import navigation, ui
 from views.hunt_actions import analyze_button, iris_button
 from views.pivot_view import dataset_pivots
 from views.query_editor import set_query
@@ -149,11 +149,11 @@ def show_indicator(ds, alerts, kind, value):
         earlier = earlier[~earlier["Domain"].astype(str).str.lower().isin({d.lower() for d in ds.selected_domains})]
     domains = sorted(set(certs.get("Domain", [])) | set(records.get("Domain", [])) | set(named.get("Domain", [])))
     columns = st.columns(4)
-    columns[0].metric("Your domains", f"{len(domains):,}", help=", ".join(domains) or None)
-    columns[1].metric("Open alerts naming it", f"{len(named):,}")
-    columns[2].metric("Iris domains", f"{int(pivot['Iris Domains']):,}" if pivot is not None
+    ui.tile(columns[0], "Your domains", f"{len(domains):,}", help=", ".join(domains) or None)
+    ui.tile(columns[1], "Open alerts naming it", f"{len(named):,}")
+    ui.tile(columns[2], "Iris domains", f"{int(pivot['Iris Domains']):,}" if pivot is not None
                       and pd.notna(pivot["Iris Domains"]) else "—", help="Domains in Iris Investigate that share it")
-    columns[3].metric("Earlier investigations", f"{earlier['key'].nunique() if not earlier.empty else 0:,}",
+    ui.tile(columns[3], "Earlier investigations", f"{earlier['key'].nunique() if not earlier.empty else 0:,}",
                       help="Saved runs of other domains where it was seen")
     _render_actions(ds, kind, value, certs, pivot, key=f"indicator::{value}")
     if not named.empty:

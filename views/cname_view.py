@@ -31,6 +31,7 @@ from integrations.collector import chase_cnames, reverse_cnames
 from integrations.credentials import load_dnsdb_key
 from integrations.dnsdb import CHASE_OUTCOMES
 from integrations.http import StatusLog
+from views import ui
 from views.common import metric_slots, selected_rows, selection_key
 from views.sidebar import APP_RERUN_KEY, TOAST_KEY, rerun_app_if_requested
 
@@ -196,7 +197,7 @@ def render_cname_lens(ds, collected):
          SERVICE_TYPES["Dynamic DNS / tunnel"]),
     ]
     for col, (label, value, help_text) in zip(metric_slots(len(metrics)), metrics):
-        col.metric(label, f"{value:,}", help=help_text)
+        ui.tile(col, label, f"{value:,}", help=help_text)
     st.caption("Every CNAME record of the domains below. Select hostnames (or none for every one shown) and click "
                f"**Chase CNAMEs** to fill in their chains: from the collected passive DNS where it already knows the "
                f"rest (free), otherwise by DNSDB lookups, at most {CNAME_CHASE_QUERIES_PER_DOMAIN} queries per domain "
@@ -467,7 +468,7 @@ def _render_chase_button(ds, collected, picked, shown, cmap):
 
 def _render_related(ds, collected, cmap):
     """Reverse CNAME lookups and their results: other domains whose hostnames point to the same targets."""
-    st.subheader("Related domains (reverse CNAME)",
+    ui.section("Related domains (reverse CNAME)",
                  help="DNSDB RDATA lookups (rdata/name/{target}/CNAME): every hostname, of any domain, that DNSDB saw "
                       "pointing to a target by CNAME. Shows which other domains share the redirect.")
     _render_rdata_lookup(ds, collected, cmap)
@@ -485,7 +486,7 @@ def _render_related(ds, collected, cmap):
                                           for d in ds_.split(", ") if d}),
                 "Domains of this run pointing to the looked-up targets, in DNSDB or in their own chains")]
     for col, (label, value, help_text) in zip(metric_slots(len(metrics)), metrics):
-        col.metric(label, f"{value:,}", help=help_text)
+        ui.tile(col, label, f"{value:,}", help=help_text)
     st.dataframe(summary.assign(**{c: _local(summary[c], ds.timezone) for c in ("First Seen", "Last Seen")}),
                  hide_index=True, column_config={
         "Target": st.column_config.Column("Target", help="The name looked up"),
@@ -562,7 +563,7 @@ def _render_rdata_lookup(ds, collected, cmap):
 
 def _render_links(cmap, domains, rdata=None):
     """Cross-domain CNAME links: what connects the analyzed domains through their chains."""
-    st.subheader("Cross-domain links", help="; ".join(f"{kind}: {text}" for kind, text in LINK_KINDS.items()))
+    ui.section("Cross-domain links", help="; ".join(f"{kind}: {text}" for kind, text in LINK_KINDS.items()))
     links = cname_links(cmap, domains, rdata)
     if links.empty:
         linked = cmap["Domain"].nunique()

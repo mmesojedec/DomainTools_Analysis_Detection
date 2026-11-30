@@ -14,6 +14,7 @@ from core.hunt_result import link_text, run_yield
 from core.hunt_tree import collapse_repeats, hunt_members, hunt_root
 from core.persistence import detach_run, join_run, load_all_runs, save_watch
 from core.run_history import format_created
+from views import ui
 from views.hunt_actions import current_run_id
 from views.hunt_map_view import (
     FILL,
@@ -151,10 +152,10 @@ def _render_result(hunts, labels):
     with st.expander(f"Combined result: {len(result['cluster'])} domain(s) linked to the starting points",
                      icon=":material/summarize:"):
         columns = st.columns(3)
-        columns[0].metric("Cluster", len(result["cluster"]), help="The hunts' starting domains, and every domain any "
+        ui.tile(columns[0], "Cluster", len(result["cluster"]), help="The hunts' starting domains, and every domain any "
                                                                    "of the hunts found that shares a value with them")
-        columns[1].metric("Core indicators", len(result["core"]), help="Values two or more cluster domains share")
-        columns[2].metric("Alert types", len(result["alerts"]))
+        ui.tile(columns[1], "Core indicators", len(result["core"]), help="Values two or more cluster domains share")
+        ui.tile(columns[2], "Alert types", len(result["alerts"]))
         t_cluster, t_core, t_alerts = st.tabs(["Cluster", "Core indicators", "Alerts by type"])
         t_cluster.dataframe([{k: v for k, v in row.items() if k != "First run"} for row in result["cluster"]],
                             hide_index=True, width="stretch")
@@ -220,10 +221,10 @@ def render_combined(timezone="UTC", ctx=None):
     links = cross_links(hunts)
     snapshots = [snapshot for members in hunts.values() for _, snapshot, _ in members]
     columns = st.columns(4)
-    columns[0].metric("Hunts", len(hunts))
-    columns[1].metric("Runs", len(snapshots))
-    columns[2].metric("Domains analyzed", f"{len({t for s in snapshots for t in s.get('targets') or []}):,}")
-    columns[3].metric("Links between hunts", len(links), help="Pairs of runs of different hunts that share values "
+    ui.tile(columns[0], "Hunts", len(hunts))
+    ui.tile(columns[1], "Runs", len(snapshots))
+    ui.tile(columns[2], "Domains analyzed", f"{len({t for s in snapshots for t in s.get('targets') or []}):,}")
+    ui.tile(columns[3], "Links between hunts", len(links), help="Pairs of runs of different hunts that share values "
                                                                "(the strongest few per pair of hunts)")
     highlight = _render_filter(snapshots, key=FILTER_KEY)
     st.graphviz_chart(combined_dot(hunts, labels, timezone, loaded_id, highlight, links), width="content")   # its own size, shrunk to the page when wider

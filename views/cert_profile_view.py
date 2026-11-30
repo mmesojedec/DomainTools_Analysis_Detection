@@ -12,8 +12,7 @@ from core import cert_profile as cp
 from core.cert_anatomy import anatomy_html
 from core.helpers import is_ip_address
 from core.intel_data import SEVERITY_ICONS
-from views import navigation
-from views.common import metric, metric_slots
+from views import navigation, ui
 from views.query_editor import set_query
 
 SELECTED_KEY = "cert_profile_hash"      # the certificate shown (a hash); other pages set it to open one
@@ -101,26 +100,51 @@ def render_cert_profile(ds, alerts=None):
         _render_seen(ds, digest, alerts)
 
 
-def _render_summary(cert, found, related):
+def cert_hero(cert, found, related):
+    """The certificate's summary bar: its name, issuer and domains, status pills and what stands out."""
+    worst = found["Severity"].iloc[0] if not found.empty else None
+    status = [(cert["Status"], "good" if cert["Status"] == "Valid" else "bad")] if cert.get("Status") else []
+    status += [(f"Covers: {cert['Role']}", "info")] if cert.get("Role") else []
+    status += [("Served now", "good")] if cp._bool(cert.get("Served")) else []
+    status += [(f"{len(found)} flag(s) · {worst}", ui.severity_tone(worst))] if worst else [("No flag", "good")]
+    issuer = cp.text(cert.get("Issuer Org")) or cp.text(cert.get("Issuer"))
+    n_related = len(related["Hash"].unique()) if not related.empty else 0
+    subtitle = " · ".join(t for t in [f"issued by {issuer}" if issuer else "",
+                                      f"domains: {cp.text(cert.get('Domains'))}" if cp.text(cert.get("Domains")) else "",
+                                      f"sources: {cp.text(cert.get('Sources'))}" if cp.text(cert.get("Sources")) else "",
+                                      f"{n_related} related certificate(s)"] if t)
+    note = found["Finding"].iloc[0] if not found.empty and "Finding" in found else ""
+    return ui.hero(cp.text(cert.get("Common Name")) or "(no common name)", subtitle, status, note,
+                   note_label="Stands out most")
+
+
+def cert_tiles(cert, found):
+    """Issuer, validation, lifetime, time left, key and the most severe flag as stat tiles."""
     start, end = cp.when(cert.get("Not Before")), cp.when(cert.get("Not After"))
     now = pd.Timestamp.now(tz="UTC").tz_localize(None)
     left = (end - now).days if pd.notna(end) else None
+    span = (end - start).days if pd.notna(start) and pd.notna(end) else None
     worst = found["Severity"].iloc[0] if not found.empty else "None"
-    slots = metric_slots(6)
-    for slot, (name, value, help_text) in zip(slots, [
-            ("Issuer", cp.text(cert.get("Issuer Org")) or cp.text(cert.get("Issuer")) or "–", cp.text(cert.get("Issuer"))),
-            ("Validation", (cp.text(cert.get("Validation Level")) or "–").upper(), "DV / OV / EV"),
-            ("Valid for", f"{(end - start).days} d" if pd.notna(start) and pd.notna(end) else "–",
-             f"{start:%Y-%m-%d} → {end:%Y-%m-%d}" if pd.notna(start) and pd.notna(end) else None),
-            ("Expires in", f"{left} d" if left is not None and left >= 0 else "Expired" if left is not None else "–",
-             None),
-            ("Key", f"{cp.text(cert.get('Public Key Algo'))} {cp.text(cert.get('Public Key Bits'))}".strip() or "–", None),
-            ("Most severe flag", f"{SEVERITY_ICONS.get(worst, '')} {worst}".strip(), f"{len(found)} flag(s)")]):
-        metric(slot, name, value, help=help_text)
-    tags = [f"Covers: {cert['Role']}" if cert.get("Role") else "", cert.get("Status") or "",
-            "served on the website now" if cp._bool(cert.get("Served")) else ""]
-    st.caption(" · ".join(t for t in tags if t) + " · Domains: " + (cp.text(cert.get("Domains")) or "–") + " · Sources: " + (cp.text(cert.get("Sources")) or "–")
-               + f" · {len(related['Hash'].unique()) if not related.empty else 0} related certificate(s)")
+    return [
+        ui.stat("Issuer", cp.text(cert.get("Issuer Org")) or cp.text(cert.get("Issuer")) or "–",
+                help=cp.text(cert.get("Issuer")) or None),
+        ui.stat("Validation", (cp.text(cert.get("Validation Level")) or "–").upper(), help="DV / OV / EV"),
+        ui.stat("Valid for", f"{span}" if span is not None else "–", "days" if span is not None else "",
+                help=f"{start:%Y-%m-%d} → {end:%Y-%m-%d}" if span is not None else None),
+        ui.stat("Expires in", f"{left}" if left is not None and left >= 0 else "Expired" if left is not None else "–",
+                "days" if left is not None and left >= 0 else "",
+                tone="bad" if left is not None and left < 0 else "warn" if left is not None and left < 14 else None,
+                share=max(0, left) / span if span and left is not None else None),
+        ui.stat("Key", f"{cp.text(cert.get('Public Key Algo'))} {cp.text(cert.get('Public Key Bits'))}".strip() or "–"),
+        ui.stat("Most severe flag", worst, tone=ui.severity_tone(worst) if not found.empty else "good",
+                note=f"{len(found)} flag(s)")]
+
+
+def _render_summary(cert, found, related):
+    ui.show(cert_hero(cert, found, related), ui.stats(cert_tiles(cert, found)))
+    ui.section("What stands out", len(found), help="Certificate: the certificate on its own. Issuer baseline, "
+                                                    "Certificate Transparency, Other: against the run's other "
+                                                    "certificates.")
     if found.empty:
         st.success("Nothing stands out in this certificate.")
     else:

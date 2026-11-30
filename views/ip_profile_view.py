@@ -19,8 +19,7 @@ from core.irisql import similar_query
 from integrations import bgpdb
 from integrations.dnsdb import _lookup_urls
 from integrations.http import StatusLog
-from views import navigation
-from views.common import metric, metric_slots
+from views import navigation, ui
 from views.query_editor import set_query
 
 SELECTED_KEY = "ip_profile_address"
@@ -93,22 +92,21 @@ def _header(ds, address, naming, targets):
         kind += f" · IPv{network.version}, {network.num_addresses:,} addresses"
     else:
         kind += f" · IPv{ipaddress.ip_address(address).version}"
-    badges = " ".join(f":{colour}-badge[{text}]" for text, colour in ipp.badges(ds, address, len(naming)))
-    st.markdown(f"### {address}  \n{kind}  {badges}")
-    sentence = ipp.why(ds, address, naming)
-    if sentence:
-        st.caption("**Why it matters:** " + sentence)
+    status = [(text, ui.tone_of(colour)) for text, colour in ipp.badges(ds, address, len(naming))]
     domains = ipp.domains_using(ds, address)
     served, named = ipp.certificates_served(ds, address), ipp.certificates_naming(ds, address)
     route = ipp.routing(ds, address)
-    metrics = [("Domains seen on it", f"{len(domains):,}", "From passive DNS, Domain History and Iris"),
-               ("The run's domains", f"{int(domains['Analyzed'].sum()):,}", "Analyzed domains that used it"),
-               ("Alerts naming it", f"{len(naming):,}", "Active alerts whose evidence names it"),
-               ("Certificates", f"{len(set(served['SHA-256']) | set(named['SHA-256'])):,}",
-                "Served on it (Certificate events) or naming it (SAN IP)"),
-               ("Upstreams", f"{len(route['upstreams']):,}", "Networks seen in front of its origin (BGPDB)")]
-    for col, (label, value, help_text) in zip(metric_slots(len(metrics)), metrics):
-        metric(col, label, value, help=help_text)
+    analyzed = int(domains["Analyzed"].sum()) if not domains.empty else 0
+    tiles = [ui.stat("Domains seen on it", f"{len(domains):,}", help="From passive DNS, Domain History and Iris"),
+             ui.stat("The run's domains", f"{analyzed:,}", f"of {len(domains):,}" if len(domains) else "",
+                     help="Analyzed domains that used it", share=analyzed / len(domains) if len(domains) else None),
+             ui.stat("Alerts naming it", f"{len(naming):,}", help="Active alerts whose evidence names it",
+                     tone="bad" if len(naming) else None),
+             ui.stat("Certificates", f"{len(set(served['SHA-256']) | set(named['SHA-256'])):,}",
+                     help="Served on it (Certificate events) or naming it (SAN IP)"),
+             ui.stat("Upstreams", f"{len(route['upstreams']):,}", help="Networks seen in front of its origin (BGP)")]
+    ui.show(ui.hero(address, kind, status, ipp.why(ds, address, naming)),
+            '<div style="height:10px"></div>', ui.stats(tiles))
 
 
 def _curls(address):
@@ -167,48 +165,51 @@ def _actions(ds, address):
 def _single(ctx, address, naming):
     ds = ctx.ds
     c_host, c_route = st.columns(2)
-    with c_host.container(border=True):
+    with c_host:
         _hosting(ds, address)
-    with c_route.container(border=True):
+    with c_route:
         _routing(ds, address)
-    with st.container(border=True):
-        _vpndb(ds, address)
+    _vpndb(ds, address)
     _names_and_domains(ctx, address)
     _certificates(ctx, address)
     _alerts(naming)
 
 
 def _hosting(ds, address):
-    st.markdown("**Hosting** (Iris Investigate)")
+    ui.show(hosting_card(ds, address))
+
+
+def hosting_card(ds, address):
+    """The Hosting card (Iris Investigate): ASN, ISP, country, how many domains share the address (pivot strength)."""
     intel = (getattr(ds, "ip_intel", None) or {}).get(address)
     on = getattr(ds, "target_domains", None)
     found = on[on["Target"] == address] if on is not None and not on.empty else pd.DataFrame()
     if not intel:
         if not found.empty:
-            st.caption(f"None of the run's domains has it as a current IP in Iris, but Iris has **{len(found):,} "
-                       "other domain(s)** on it now: see *Domains on it in Iris* below.")
+            empty = (f"None of the run's domains has it as a current IP in Iris, but Iris has {len(found):,} "
+                     "other domain(s) on it now: see Domains on it in Iris below.")
         else:
-            st.caption("None of the run's domains has it as a current IP in Iris (it is an IP target, a past or a "
-                       "resolved address). Other domains in Iris may use it: *Find the domains on it in Iris* below "
-                       "(one Iris Investigate query, the same as IrisQL `ip matches`).")
-        return
+            empty = ("None of the run's domains has it as a current IP in Iris (it is an IP target, a past or a "
+                     "resolved address). Other domains in Iris may use it: Find the domains on it in Iris below "
+                     "(one Iris Investigate query, the same as IrisQL ip matches).")
+        return ui.card("Hosting", "Iris Investigate", empty=empty)
     count = intel.get("count")
-    strength = ("" if not count else "strong pivot" if count <= PIVOT_STRONG_MAX else "useful pivot"
-                if count <= PIVOT_USEFUL_MAX else "shared hosting: a weak pivot")
-    facts = {"ASN": intel.get("asn") or "", "ISP": intel.get("isp") or "", "Country": intel.get("country") or "",
-             "Domains on it in Iris": f"{count:,} ({strength})" if count else "",
-             "The run's domains on it now": ", ".join(sorted(intel.get("domains") or ()))}
-    st.dataframe(pd.DataFrame([{"Field": k, "Value": str(v)} for k, v in facts.items() if v]), hide_index=True,
-                 width="stretch")
+    strength, tone = (("", None) if not count else ("strong pivot", "good") if count <= PIVOT_STRONG_MAX
+                      else ("useful pivot", "info") if count <= PIVOT_USEFUL_MAX else ("weak pivot", "warn"))
+    rows = [("ASN", intel.get("asn")), ("ISP", intel.get("isp")), ("Country", intel.get("country")),
+            ("Domains on it in Iris", f"{count:,}" if count else "",
+             "Shared hosting (many domains on one IP) makes it a weak pivot"),
+            ("The run's domains on it now", ui.chips(sorted(intel.get("domains") or ())) if intel.get("domains") else "")]
+    return ui.card("Hosting", "Iris Investigate", rows, tone=tone, status=[(strength, tone)] if strength else ())
 
 
 def _routing(ds, address):
     from views.bgp_page import source_view
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.markdown("**BGP routing**", width="content")
+    if getattr(ds, "alt_bgp_source", ""):     # both sources: the switch over the card
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            view, source = source_view(ds, "ipp_bgp_source")
+    else:
         view, source = source_view(ds, "ipp_bgp_source")
-        if view is ds and not getattr(ds, "alt_bgp_source", ""):
-            st.caption(f"({source})", width="content")
     _routing_facts(view, address, source)
     _registration(ds, address)
 
@@ -219,14 +220,32 @@ def _registration(ds, address):
     if frame is None or frame.empty or address not in set(frame["IP"].astype(str)):
         return
     row = frame[frame["IP"].astype(str) == address].iloc[0]
-    st.markdown("**Registration** (RIPEstat)")
     registered = pd.to_datetime(row.get("Registered"), errors="coerce")
-    facts = {"Range": row.get("Range"), "Net name": row.get("Net Name"), "Organisation": row.get("Organisation"),
-             "Description": row.get("Description"), "Type": row.get("Type"), "Country": row.get("Country"),
-             "RIR": row.get("RIR"), "Registered": f"{registered:%Y-%m-%d}" if pd.notna(registered) else "",
-             "Abuse contact": row.get("Abuse Contact")}
-    st.dataframe(pd.DataFrame([{"Field": k, "Value": str(v)} for k, v in facts.items() if v]), hide_index=True,
-                 width="stretch")
+    rows = [("Range", ui.mono(row.get("Range")) if row.get("Range") else ""), ("Net name", row.get("Net Name")),
+            ("Organisation", row.get("Organisation")), ("Description", row.get("Description")),
+            ("Type", row.get("Type")), ("Country", row.get("Country")),
+            ("Registered", f"{registered:%Y-%m-%d}" if pd.notna(registered) else ""),
+            ("Abuse contact", row.get("Abuse Contact"))]
+    rir = str(row.get("RIR") or "")
+    ui.show(ui.card("Registration", "RIPEstat", rows, status=[(rir, "info")] if rir else ()))
+
+
+def routing_card(main, route, source="BGPDB", title="BGP routing"):
+    """The BGP routing card: the prefix and its origin with the route's validity, the RIR, age, visibility, the other
+    origins and the upstreams."""
+    status = str(main["Status"])
+    upstreams = list(route["upstreams"])
+    rows = [("RIR", f"{main.get('RIR') or ''} {main.get('RIR Country') or ''}".strip()),
+            ("Announced since", f"{main['First Seen']:%Y-%m-%d}" if pd.notna(main.get("First Seen")) else ""),
+            ("Route collectors" if source == "BGPDB" else "RIS peers seeing it", str(main.get("Collectors") or "")),
+            ("Other origins seen", ui.chips(sorted(set(route["origins"]["Origin"]) - {main["Origin"]}), mono=True)
+             if set(route["origins"]["Origin"]) - {main["Origin"]} else ""),
+            ("Upstreams", ui.chips(upstreams[:8] + ([f"+{len(upstreams) - 8}"] if len(upstreams) > 8 else []), mono=True)
+             if upstreams else "")]
+    lead = ui.Html(f"{ui.mono(main['Prefix'])} announced by <b>{ui._e(main['Origin'])}</b> "
+                   f"{ui._e(main.get('AS Name') or '')}")
+    return ui.card(title, source, rows, tone=ui.tone_of(status), status=[(status, ui.tone_of(status))],
+                   lead=lead)
 
 
 def _routing_facts(ds, address, source="BGPDB"):
@@ -235,24 +254,15 @@ def _routing_facts(ds, address, source="BGPDB"):
     if main is None:
         resolved = route["resolved"]
         if not resolved.empty:
+            ui.show(ui.card("BGP routing", "the DNS resolution's routing lookups"))
             st.dataframe(resolved.astype(str), hide_index=True, width="stretch")
-            st.caption("From the DNS resolution's routing lookups.")
         else:
-            st.caption("Not looked up (BGP routing off, a private address, or over the run's limit).")
+            ui.show(ui.card("BGP routing", source, empty="Not looked up (BGP routing off, a private address, or over "
+                                                         "the run's limit)."))
         return
-    status = main["Status"]
-    colour = {"Valid": "green", "Unauthorized": "red"}.get(status, "gray")
-    st.markdown(f"`{main['Prefix']}` announced by **{main['Origin']}** {main.get('AS Name') or ''} "
-                f":{colour}-badge[{status}]")
-    facts = {"RIR": f"{main.get('RIR') or ''} {main.get('RIR Country') or ''}".strip(),
-             "Announced since": f"{main['First Seen']:%Y-%m-%d}" if pd.notna(main.get("First Seen")) else "",
-             "Route collectors" if source == "BGPDB" else "RIS peers seeing it": str(main.get("Collectors") or ""),
-             "Other origins seen": ", ".join(sorted(set(route["origins"]["Origin"]) - {main["Origin"]})),
-             "Upstreams": ", ".join(route["upstreams"][:8])}
-    st.dataframe(pd.DataFrame([{"Field": k, "Value": v} for k, v in facts.items() if v]), hide_index=True,
-                 width="stretch")
+    ui.show(routing_card(main, route, source))
     if not route["more_specifics"].empty:
-        st.caption(f"{len(route['more_specifics'])} more-specific prefix(es) announced inside it")
+        ui.section("More-specific prefixes announced inside it", len(route["more_specifics"]))
         st.dataframe(route["more_specifics"][["Prefix", "Origin", "Status", "Collectors"]], hide_index=True,
                      width="stretch", height=150)
     navigation.link("bgp", label="BGP page", icon=":material/hub:")
@@ -260,10 +270,10 @@ def _routing_facts(ds, address, source="BGPDB"):
 
 def _vpndb(ds, address):
     from views.ip_card import render_ip_card
-    st.markdown("**VPN, proxy and Tor** (VPNDB)")
     if ipaddress.ip_address(address).version == 6:
-        st.caption("VPNDB does not collect IPv6 addresses.")
+        ui.show(ui.card("VPN, proxy and Tor", "VPNDB", empty="VPNDB does not collect IPv6 addresses."))
         return
+    ui.section("VPN, proxy and Tor", source="VPNDB")
     table = getattr(ds, "anonymizers", None)
     row = table[table["IP"].astype(str) == address].iloc[0].to_dict() \
         if table is not None and not table.empty and address in set(table["IP"].astype(str)) else {"IP": address}
@@ -278,8 +288,8 @@ def _names_and_domains(ctx, address):
     c_names, c_iris = st.columns(2)
     with c_names:
         domains = ipp.domains_using(ds, address)
-        st.markdown(f"**Domains seen on it** · {len(domains):,}",
-                    help="Passive DNS and Domain History of the run (the analyzed domains' own records and, for an IP "
+        ui.section("Domains seen on it", len(domains), "passive DNS, Domain History, Iris",
+                   help="Passive DNS and Domain History of the run (the analyzed domains' own records and, for an IP "
                          "target, every name DNSDB saw on it), and the run's domains Iris has on it now. Select an "
                          "analyzed domain for its profile.")
         if domains.empty:
@@ -301,8 +311,8 @@ def _iris_domains(ctx, address):
     ds = ctx.ds
     on = getattr(ds, "target_domains", None)
     rows = on[on["Target"] == address] if on is not None and not on.empty else pd.DataFrame()
-    st.markdown(f"**Domains on it in Iris** · {len(rows):,}",
-                help="Iris Investigate's reverse lookup: domains whose current IPs are this address (or in the range), "
+    ui.section("Domains on it in Iris", len(rows), "Iris Investigate",
+               help="Iris Investigate's reverse lookup: domains whose current IPs are this address (or in the range), "
                      f"up to {TARGET_IRIS_DOMAINS}, riskiest first.")
     if not rows.empty:
         st.dataframe(rows.drop(columns=["Target"]), hide_index=True, width="stretch", height=260)
@@ -317,8 +327,8 @@ def _certificates(ctx, address):
     served, named = ipp.certificates_served(ds, address), ipp.certificates_naming(ds, address)
     c_served, c_named = st.columns(2)
     with c_served:
-        st.markdown(f"**Certificates served on it** · {served['SHA-256'].nunique():,}",
-                    help="Certificate events: where the Certificate API saw each certificate served. Select one for "
+        ui.section("Certificates served on it", served["SHA-256"].nunique(), "Certificate events",
+                   help="Certificate events: where the Certificate API saw each certificate served. Select one for "
                          "its Certificate profile.")
         if served.empty:
             st.caption("None in the run's certificate events.")
@@ -329,8 +339,8 @@ def _certificates(ctx, address):
         else:
             _cert_table(served, f"ipp_served::{address}")
     with c_named:
-        st.markdown(f"**Certificates naming it** · {len(named):,}", help="Certificates with this address among "
-                                                                         "their SAN IPs (Certificate Search)")
+        ui.section("Certificates naming it", len(named), "SAN IPs",
+                   help="Certificates with this address among their SAN IPs (Certificate Search)")
         if named.empty:
             st.caption("No certificate of the run names it.")
         else:
@@ -347,7 +357,7 @@ def _cert_table(table, key):
 
 
 def _alerts(naming):
-    st.markdown(f"**Alerts naming it** · {len(naming):,}")
+    ui.section("Alerts naming it", len(naming))
     if naming.empty:
         st.caption("No active alert names this address.")
         return
@@ -362,21 +372,17 @@ def _alerts(naming):
 def _range(ctx, cidr, naming):
     ds = ctx.ds
     c_route, c_vpn = st.columns(2)
-    with c_route.container(border=True):
+    with c_route:
         _routing(ds, cidr)
-    with c_vpn.container(border=True):
-        st.markdown("**VPN, proxy and Tor in the range** (VPNDB)")
+    with c_vpn:
         prefixes = getattr(ds, "prefixes", None)
         row = prefixes[prefixes["CIDR"] == cidr] if prefixes is not None and not prefixes.empty else pd.DataFrame()
-        if row.empty:
-            st.caption("Not looked up in VPNDB (the VPNDB check was off, or no key).")
-        else:
-            facts = [{"Field": k, "Value": str(v)} for k, v in row.iloc[0].items()
-                     if k != "CIDR" and str(v) not in ("", "nan", "<NA>", "None")]
-            st.dataframe(facts, hide_index=True, width="stretch", height=220)
+        facts = [(k, str(v)) for k, v in row.iloc[0].items() if k != "CIDR"] if not row.empty else []
+        ui.show(ui.card("VPN, proxy and Tor in the range", "VPNDB", facts,
+                        empty="Not looked up in VPNDB (the VPNDB check was off, or no key)."))
     addresses = ipp.range_addresses(ds, cidr, ctx.view.active)
-    st.markdown(f"**Addresses in the range with data** · {len(addresses):,}",
-                help="Every address of the range that the run has something on: names in passive DNS, a VPNDB "
+    ui.section("Addresses in the range with data", len(addresses),
+               help="Every address of the range that the run has something on: names in passive DNS, a VPNDB "
                      "verdict, alerts. Select one to open its own profile.")
     if addresses.empty:
         st.caption("No address of the range has data yet.")
@@ -390,7 +396,7 @@ def _range(ctx, cidr, naming):
     c_names, c_iris = st.columns(2)
     with c_names:
         names = names_on(ds.pdns, cidr)
-        st.markdown(f"**Names in passive DNS** · {names['Name'].nunique():,}")
+        ui.section("Names in passive DNS", names["Name"].nunique(), "DNSDB")
         st.dataframe(names.drop_duplicates("Name").head(500), hide_index=True, width="stretch", height=260,
                      column_config={"First Seen": DATE, "Last Seen": DATE})
     with c_iris:

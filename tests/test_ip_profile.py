@@ -105,5 +105,26 @@ def test_hosting_card_points_to_the_iris_lookup():
         _hosting(SimpleNamespace(ip_intel={}, target_domains=found), "154.83.31.138")
 
     at = AppTest.from_function(page).run()
-    assert "Find the domains on it in Iris" in at.caption[0].value
-    assert "2 other domain(s)" in at.caption[1].value
+    cards = [element.proto.body for element in at.get("html")]
+    assert "Find the domains on it in Iris" in cards[0]
+    assert "2 other domain(s)" in cards[1]
+
+
+def test_hosting_card_names_the_pivot_strength():
+    from views.ip_profile_view import hosting_card
+    ds = SimpleNamespace(ip_intel={"93.184.215.14": {"asn": "AS15133", "isp": "Edgecast", "country": "US",
+                                                     "count": 3, "domains": {"evil.com", "<b>x.com"}}},
+                         target_domains=pd.DataFrame())
+    card = hosting_card(ds, "93.184.215.14")
+    assert "strong pivot" in card and "AS15133" in card and "--dt-tone:#16a34a" in card
+    assert "&lt;b&gt;x.com" in card and "<b>x.com" not in card     # values are escaped
+
+
+def test_routing_card_shows_the_origin_and_its_status():
+    from views.ip_profile_view import routing_card
+    main = {"Prefix": "93.184.215.0/24", "Origin": "AS15133", "AS Name": "EDGECAST", "Status": "Unauthorized",
+            "RIR": "ARIN", "RIR Country": "US", "First Seen": pd.Timestamp("2020-01-02"), "Collectors": 12}
+    route = {"origins": pd.DataFrame({"Origin": ["AS15133", "AS666"]}), "upstreams": [f"AS{n}" for n in range(10)]}
+    card = routing_card(main, route, "RIPEstat")
+    assert "RIS peers seeing it" in card and "AS666" in card and "+2" in card
+    assert "Unauthorized" in card and "--dt-tone:#dc2626" in card and "2020-01-02" in card

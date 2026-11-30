@@ -7,6 +7,7 @@ from core.offline import list_offline_datasets
 from core.persistence import load_all_runs
 from core.run_history import format_created
 from core.run_views import COMMON_LISTS, GRAPH_RUNS, SHARED_KINDS, shared_text
+from views import ui
 from views.common import chart
 from views.history_view import _list_labels, _offline_by_run, render_run_actions
 from views.run_visuals import _picked, graph_data, hunting_figure
@@ -39,7 +40,7 @@ def _links_of(run_id, edges, nodes, labels):
 
 def render_hunting_graph(timezone="UTC", header=True):
     if header:
-        st.subheader("Hunting graph",
+        ui.section("Hunting graph",
                      help="Every saved run as a dot on its target list's lane, over time. Arrows: a run started from "
                           "a lead in another run (Analyze on a lead, a certificate or an Iris search). Dashed lines: "
                           "two target lists whose runs found the same IP, name server, certificate, JA4X, tracker or "

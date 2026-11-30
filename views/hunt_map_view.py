@@ -34,7 +34,7 @@ from core.offline import list_offline_datasets
 from core.persistence import load_all_runs, save_hunt_result, save_watch
 from core.run_history import format_created
 from core.use_cases import find_case
-from views import navigation
+from views import navigation, ui
 from views.common import empty_state
 from views.history_view import _offline_by_run, render_run_actions
 from views.hunt_actions import current_run_id
@@ -527,11 +527,11 @@ def _render_result(members, root_key, root, status, timezone, label, steps_by_ru
     with st.expander(f"Hunt result: {len(result['cluster'])} domain(s) linked to the starting point",
                      expanded=status[0] != "growing", icon=":material/summarize:"):
         columns = st.columns(4)
-        columns[0].metric("Cluster", len(result["cluster"]), help="Domains of the start, and every domain the hunt "
+        ui.tile(columns[0], "Cluster", len(result["cluster"]), help="Domains of the start, and every domain the hunt "
                                                                    "found that shares a value with them")
-        columns[1].metric("Core indicators", len(result["core"]), help="Values two or more cluster domains share")
-        columns[2].metric("Alert types", len(result["alerts"]))
-        columns[3].metric("Drifted runs", len(result["drifted"]), help="Runs whose new domains share nothing with "
+        ui.tile(columns[1], "Core indicators", len(result["core"]), help="Values two or more cluster domains share")
+        ui.tile(columns[2], "Alert types", len(result["alerts"]))
+        ui.tile(columns[3], "Drifted runs", len(result["drifted"]), help="Runs whose new domains share nothing with "
                                                                        "the starting point")
         t_cluster, t_core, t_alerts, t_runs = st.tabs(["Cluster", "Core indicators", "Alerts by type", "Runs"])
         when = {snapshot["id"]: format_created(snapshot.get("created"), timezone, fmt="%m-%d %H:%M")
@@ -683,7 +683,7 @@ def _render_next(ctx, loaded_label, status, leads, steps, children, items, focus
         steps = [step for step in steps if focus.lower() in {str(d).lower() for d in step.get("domains") or []}
                  or (step["kind"] == "Lead" and step.get("lead") in leads)]
         loaded_label = focus
-    st.markdown(f"#### Next steps from the loaded run · {md_escape(loaded_label)}")
+    ui.section("Next steps from the loaded run", source=loaded_label)
     if not alerts.empty:
         render_alert_decisions(alerts, domain_verdicts(load_triage(), ctx.ds.selected_domains))
     render_check_next(ctx, alerts)
@@ -758,13 +758,13 @@ def _render_this_hunt(timezone, ctx):
     _render_status(status, root_key, root)
     result = hunt_result(snapshots, root)
     columns = st.columns(5)
-    columns[0].metric("Runs", len(snapshots))
-    columns[1].metric("Domains analyzed", f"{len({t for s in snapshots for t in s.get('targets') or []}):,}")
-    columns[2].metric("Distinct alerts", f"{len({(a.get('Domain'), a.get('Threat Type')) for s in snapshots for a in s.get('alerts') or []}):,}",
+    ui.tile(columns[0], "Runs", len(snapshots))
+    ui.tile(columns[1], "Domains analyzed", f"{len({t for s in snapshots for t in s.get('targets') or []}):,}")
+    ui.tile(columns[2], "Distinct alerts", f"{len({(a.get('Domain'), a.get('Threat Type')) for s in snapshots for a in s.get('alerts') or []}):,}",
                       help="Domain and threat type, across the hunt's runs")
-    columns[3].metric("Linked to start", len(result["cluster"]), help="Domains of the start, and every domain the "
+    ui.tile(columns[3], "Linked to start", len(result["cluster"]), help="Domains of the start, and every domain the "
                                                                        "hunt found that shares a value with them")
-    columns[4].metric("Open next steps", len(open_steps), help="Of the newest run, not followed anywhere in the hunt")
+    ui.tile(columns[4], "Open next steps", len(open_steps), help="Of the newest run, not followed anywhere in the hunt")
     c_filter, c_options = st.columns([5, 1], vertical_alignment="bottom")
     with c_filter:
         highlight = _render_filter(snapshots)

@@ -4,10 +4,10 @@ import streamlit as st
 
 from core.anonymizers import ANONYMIZER_CATEGORIES, anonymizer_rows, for_domains
 from core.threat_detection.anonymizer_rules import THREAT_TYPES
-from views import navigation
+from views import navigation, ui
 from views.alert_tools import THREAT_TYPE_KEY
 from views.common import selected_rows, selection_key
-from views.ip_card import render_ip_card
+from views.ip_card import category_tone, render_ip_card
 
 SHOWN_COLUMNS = ["IP", "Domains", "Category", "Provider", "Confidence", "Tor", "Sharing", "IOC Value", "Infrastructure",
                  "ASN", "AS Organization", "Country", "Last Seen", "Method", "Feeds", "Basis"]
@@ -22,6 +22,15 @@ COLUMN_CONFIG = {
 }
 
 
+def vpndb_line_card(table, flagged, prefixes=None):
+    """The VPNDB verdicts in one card header: how many hosting IPs were checked, a pill per anonymizer category."""
+    status = [(f"{count} {name}", category_tone(name)) for name, count in flagged["Category"].value_counts().items()] \
+        if not flagged.empty else [("No VPN, proxy or Tor exit", "good")]
+    source = f"{len(table) if not _empty(table) else 0:,} hosting IP(s) checked" \
+        + (f" · {len(prefixes)} CIDR range(s)" if not _empty(prefixes) else "")
+    return ui.card("VPNDB", source, status=status, tone="warn" if not flagged.empty else "good")
+
+
 def render_anonymizer_summary(ds):
     """DNS & Hosting: one line on the VPNDB verdicts, with a link to the VPNDB page."""
     table = ds.anonymizers
@@ -29,13 +38,8 @@ def render_anonymizer_summary(ds):
         return
     flagged = anonymizer_rows(table)
     c_text, c_link = st.columns([4, 1.3], vertical_alignment="center")
-    counts = " ".join(f":{CATEGORY_BADGES.get(name, 'violet')}-badge[{count} {name}]"
-                      for name, count in flagged["Category"].value_counts().items()) if not flagged.empty else \
-        ":green-badge[no VPN, proxy or Tor exit]"
-    c_text.markdown(f":material/vpn_lock: **VPNDB:** {len(table) if not _empty(table) else 0:,} hosting IP(s) checked "
-                    + counts + (f" · {len(ds.prefixes)} CIDR range(s)" if not _empty(ds.prefixes) else ""))
+    ui.show(vpndb_line_card(table, flagged, ds.prefixes), container=c_text)
     navigation.link("vpndb", label="VPNDB page", container=c_link)
-    st.divider()
 
 
 def alerts_button(key, container=None, label="VPNDB alerts with their evidence"):
@@ -130,7 +134,7 @@ def range_ip_table(range_ips, addresses, cidr):
 def render_networks(ds):
     """CIDR targets: the providers inside each range (VPNDB /prefix), and every address of it, one row per IP."""
     ranges, addresses = ds.prefixes, ds.prefix_addresses
-    st.markdown("#### CIDR ranges", help="Each CIDR target looked up in VPNDB as a range: which VPN or proxy providers "
+    ui.section("CIDR ranges", help="Each CIDR target looked up in VPNDB as a range: which VPN or proxy providers "
                                          "have exits inside it and in what share, and how much of it VPNDB knows. "
                                          "Ranges VPNDB knows exits in (IPv4, up to 1,024 addresses) are also checked "
                                          "address by address.")
@@ -169,19 +173,19 @@ def render_ip_check(ds, alerts):
             "addresses and ranges, pick another use case (or untick that option on Settings → Collection options) "
             "and Analyze again.", icon=":material/info:")
     if _empty(table):
-        st.subheader("IP check (VPNDB)")
+        ui.section("IP check (VPNDB)")
         render_networks(ds)
         export_button("ip_check_ranges", RANGE_SETS, "Download the verdicts (Data Export → CIDR ranges)")
         return
-    st.subheader("IP check (VPNDB)", help="Who is behind each IP target: VPN, residential proxy, Tor or hosting, with "
+    ui.section("IP check (VPNDB)", help="Who is behind each IP target: VPN, residential proxy, Tor or hosting, with "
                                          "VPNDB's confidence and evidence. Not observed is not an all-clear: VPNDB "
                                          "only knows the exits it measured or that public lists name, and it does not "
                                          "collect IPv6.")
     flagged = anonymizer_rows(table)
     c_all, c_flagged, c_alerts = st.columns(3)
-    c_all.metric("IPs checked", f"{len(table):,}")
-    c_flagged.metric("VPN, proxy or Tor", f"{len(flagged):,}")
-    c_alerts.metric("Alerts", f"{len(alerts):,}")
+    ui.tile(c_all, "IPs checked", f"{len(table):,}")
+    ui.tile(c_flagged, "VPN, proxy or Tor", f"{len(flagged):,}")
+    ui.tile(c_alerts, "Alerts", f"{len(alerts):,}")
     st.dataframe(table[["IP", "Category", "Provider", "Confidence", "Tor", "IOC Value", "ASN", "AS Organization",
                         "Country", "Note"]], hide_index=True, width="stretch", column_config=COLUMN_CONFIG)
     for row in table.to_dict("records"):
