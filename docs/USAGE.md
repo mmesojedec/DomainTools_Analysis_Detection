@@ -705,7 +705,11 @@ The **Order** is one of:
 - **Expiring soonest**: valid ones closest to expiry, then the most recently expired.
 - **Most severe flag**: what stands out most first.
 
-**Show** narrows the list to *Valid now*, *Expired*, *Served now* or *Domain itself* (Apex or Wildcard). *Valid now* and *Expired* together show either one; the other filters narrow further. Changing the domain,
+**Show** narrows the list to *Valid now*, *Expired*, *Served now*, *Apex* (names the domain itself), *Wildcard*
+(names \*.domain) or *Subdomain* (names a host under the domain, such as www.domain). A certificate can cover the
+domain in several ways: a \*.domain certificate that also names the domain is tagged *Apex + Wildcard* and shows under
+either pill. *Valid now* and *Expired* together show either one, as do several of *Apex*, *Wildcard* and *Subdomain*;
+the groups narrow each other. When nothing matches, the page says so and counts what each picked pill keeps. Changing the domain,
 order or filter opens the list's first certificate. The page reads certificate dates in every form the sources give
 them: ISO text from the Certificate API, and YYYYMMDD text or numbers from Iris Investigate and Domain History. When
 several sources list the same certificate, it keeps the richest row.

@@ -151,10 +151,18 @@ def certificates(ssl):
     return unique.reset_index(drop=True)
 
 
+def coverage_text(cert):
+    """"Apex + Wildcard": how the certificate covers the domain (Covers, else its Role); "" for Other."""
+    covered = list(cert.get("Covers") or []) if isinstance(cert.get("Covers"), (list, tuple)) else []
+    if covered:
+        return " + ".join(covered)
+    return cert.get("Role") if cert.get("Role") not in (None, "", "Other") else ""
+
+
 def label(cert):
     """A short name for a certificate in pickers: [role · status · served now ·] CN · issuer · valid from · hash."""
     start = when(cert.get("Not Before"))
-    tags = [cert.get("Role") if cert.get("Role") not in (None, "", "Other") else "",
+    tags = [coverage_text(cert),
             cert.get("Status") if cert.get("Status") not in (None, "", "Unknown") else "",
             "served now" if _bool(cert.get("Served")) else ""]
     tags = [t for t in tags if t]
@@ -184,6 +192,21 @@ def role(cert, domains):
     return ROLES[best]
 
 
+def covers(cert, domains):
+    """Every way the certificate covers the analyzed domain(s), in ROLES order: Apex (names the domain itself),
+    Wildcard (names *.domain), Subdomain (names a host under it). A *.domain certificate that also names the domain
+    is ["Apex", "Wildcard"]; [] when it covers none (Other)."""
+    covered, found = names(cert), set()
+    for domain in (d.lower().rstrip(".") for d in domains if d):
+        if domain in covered:
+            found.add(ROLES[0])
+        if f"*.{domain}" in covered:
+            found.add(ROLES[1])
+        if any(n.endswith("." + domain) and not n.startswith("*.") for n in covered):
+            found.add(ROLES[2])
+    return [r for r in ROLES if r in found]
+
+
 def status(cert, now=None):
     """Valid, Not valid yet, Expired or Unknown (no dates), at `now`."""
     now = now or pd.Timestamp.now(tz="UTC").tz_localize(None)
@@ -199,7 +222,7 @@ def status(cert, now=None):
 
 def ranked(certs, domain=None, order=ORDERS[0], now=None):
     """
-    The certificates with Role, Status, Served (on the domain's website now, per Iris Investigate) and Worst (most
+    The certificates with Role, Covers (every way it covers the domain: covers()), Status, Served (on the domain's website now, per Iris Investigate) and Worst (most
     severe flag), in `order`:
     - Most relevant: valid before not-yet-valid before expired; then the certificate for the domain itself (Apex), a
       wildcard over it, one for its subdomains, any other; then served now; then the newest issued. The first is the
@@ -213,6 +236,7 @@ def ranked(certs, domain=None, order=ORDERS[0], now=None):
     rows = certs.to_dict("records")
     frame = certs.assign(
         Role=[role(r, [domain] if domain else _values(r.get("Domains"))) for r in rows],
+        Covers=[covers(r, [domain] if domain else _values(r.get("Domains"))) for r in rows],
         Status=[status(r, now) for r in rows],
         Served=[SERVED_SOURCE in _values(r.get("Sources")) or text(r.get("Source")) == SERVED_SOURCE for r in rows],
         Worst=[next(iter(flags(r, now)["Severity"]), "None") for r in rows])

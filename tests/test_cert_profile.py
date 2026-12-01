@@ -179,9 +179,44 @@ def test_show_filter_expired_and_valid_now():
                           "Served": [True, False, True, False], "Role": ["Apex", "Apex", "Subdomain", "Apex"]})
     assert list(show_filter(certs, ["Expired"]).index) == [1, 2]
     assert list(show_filter(certs, ["Valid now", "Expired"]).index) == [0, 1, 2]      # either one
-    assert list(show_filter(certs, ["Expired", "Domain itself"]).index) == [1]
+    assert list(show_filter(certs, ["Expired", "Apex"]).index) == [1]
+    assert list(show_filter(certs, ["Subdomain"]).index) == [2]
+    assert list(show_filter(certs, ["Apex", "Subdomain"]).index) == [0, 1, 2, 3]       # either one
+    assert list(show_filter(certs, ["Valid now", "Subdomain"]).index) == []
     assert list(show_filter(certs, ["Expired", "Served now"]).index) == [2]
     assert list(show_filter(certs, []).index) == [0, 1, 2, 3]
+
+
+def test_covers_lists_every_way_a_certificate_covers_the_domain():
+    import pandas as pd
+
+    from core.cert_profile import covers, label
+    from views.cert_profile_view import show_filter
+    wildcard = {"Common Name": "*.siol.net", "SAN DNS": ["*.siol.net", "siol.net"]}
+    assert covers(wildcard, ["siol.net"]) == ["Apex", "Wildcard"]
+    assert covers({"Common Name": "mail.siol.net"}, ["siol.net"]) == ["Subdomain"]
+    assert covers({"Common Name": "*.siol.net"}, ["siol.net"]) == ["Wildcard"]
+    assert covers({"Common Name": "other.com"}, ["siol.net"]) == []
+    assert label({**wildcard, "Covers": ["Apex", "Wildcard"], "Status": "Valid", "Hash": "ab"}).startswith(
+        "[Apex + Wildcard · Valid]")
+    certs = pd.DataFrame({"Status": ["Valid", "Valid", "Expired"], "Served": [True, False, False],
+                          "Role": ["Apex", "Subdomain", "Apex"],
+                          "Covers": [["Apex", "Wildcard"], ["Subdomain"], ["Apex"]]})
+    assert list(show_filter(certs, ["Wildcard", "Served now"]).index) == [0]
+    assert list(show_filter(certs, ["Wildcard", "Expired"]).index) == []
+    assert list(show_filter(certs, ["Apex"]).index) == [0, 2]
+
+
+def test_no_match_text_counts_each_pill():
+    import pandas as pd
+
+    from views.cert_profile_view import no_match_text, show_filter
+    certs = pd.DataFrame({"Status": ["Valid", "Expired", "Valid"], "Served": [True, False, True],
+                          "Role": ["Subdomain", "Apex", "Apex"]})
+    assert show_filter(certs, ["Subdomain", "Expired"]).empty
+    assert no_match_text(certs, ["Subdomain", "Expired"]) == (
+        "No certificate of the 3 listed matches Subdomain + Expired (Subdomain: 1 · Expired: 1). Unpick a filter "
+        "to see more.")
 
 
 def test_connections_say_how_the_certificate_ties_to_the_analyzed_domain():

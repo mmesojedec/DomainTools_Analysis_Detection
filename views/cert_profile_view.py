@@ -24,20 +24,34 @@ ORDER_HELP = ("**Most relevant**: valid certificates first; among them the one f
               "**Newest issued**: by Not Before. **Expiring soonest**: valid ones closest to expiry, then the most "
               "recently expired. **Most severe flag**: what stands out most first.")
 
-# The Show pills; a status filter maps to its Status value (Valid now / Expired: either one when both are picked)
-SHOW_OPTIONS = {"Valid now": "Valid", "Expired": "Expired", "Served now": None, "Domain itself": None}
+# The Show pills: a status pill maps to its Status value, a coverage pill to a way the certificate covers the domain
+# (Covers: a *.domain certificate that also names the domain is both Apex and Wildcard); either one within each group
+STATUS_PILLS = {"Valid now": "Valid", "Expired": "Expired"}
+ROLE_PILLS = {"Apex": "Apex", "Wildcard": "Wildcard", "Subdomain": "Subdomain"}
+SHOW_OPTIONS = [*STATUS_PILLS, "Served now", *ROLE_PILLS]
 
 
 def show_filter(certs, keep):
-    """The certificates the Show pills keep: Valid now / Expired (either one), then Served now, then Domain itself."""
-    statuses = [SHOW_OPTIONS[k] for k in keep or () if SHOW_OPTIONS.get(k)]
+    """The certificates the Show pills keep: Valid now / Expired (either one), Served now, and Apex / Wildcard /
+    Subdomain (either one); the groups narrow each other."""
+    keep = keep or ()
+    statuses = [STATUS_PILLS[k] for k in keep if k in STATUS_PILLS]
     if statuses:
         certs = certs[certs["Status"].isin(statuses)]
-    if "Served now" in (keep or ()):
+    if "Served now" in keep:
         certs = certs[certs["Served"]]
-    if "Domain itself" in (keep or ()):
-        certs = certs[certs["Role"].isin(["Apex", "Wildcard"])]
+    roles = {ROLE_PILLS[k] for k in keep if k in ROLE_PILLS}
+    if roles:
+        covered = certs["Covers"] if "Covers" in certs else certs["Role"].map(lambda r: [r])
+        certs = certs[covered.map(lambda c: bool(roles & set(c or ())))]
     return certs
+
+def no_match_text(certs, keep):
+    """Why the Show pills leave nothing: how many of the listed certificates each picked pill keeps on its own."""
+    counts = " · ".join(f"{k}: {len(show_filter(certs, [k])):,}" for k in keep)
+    return (f"No certificate of the {len(certs):,} listed matches {' + '.join(keep)} ({counts}). Unpick a filter "
+            "to see more.")
+
 
 def _reset():
     """A new domain, order or filter opens the first certificate of the new list."""
@@ -66,27 +80,28 @@ def render_cert_profile(ds, alerts=None):
         return
     domains = sorted({d for values in certs["Domains"] for d in values}) if "Domains" in certs else []
     if len(domains) > 1:
-        c_domain, c_order, c_show = st.columns([2, 2, 3])
+        c_domain, c_order = st.columns(2)
         domain = c_domain.selectbox("Domain", ["All domains", *domains], key=DOMAIN_KEY, on_change=_reset)
     else:                                   # one domain: no picker, and no empty column for it
-        c_order, c_show = st.columns([2, 3])
+        c_order, _ = st.columns(2)
         domain = domains[0] if domains else "All domains"
     order = c_order.selectbox("Order", cp.ORDERS, key=ORDER_KEY, on_change=_reset, help=ORDER_HELP)
     shown = certs if domain == "All domains" else certs[certs["Domains"].map(lambda v: domain in v)]
     shown = cp.cached_ranked(shown, None if domain == "All domains" else domain, order)
-    keep = c_show.pills("Show", list(SHOW_OPTIONS), selection_mode="multi", key=SHOW_KEY,
-                        on_change=_reset, help="Valid now: within its dates. Expired: past its Not After (with Valid "
-                                               "now, either one). Served now: on the domain's website today (Iris "
-                                               "Investigate). Domain itself: names the analyzed domain (Apex) or "
-                                               "every name under it (Wildcard).")
+    keep = st.pills("Show", SHOW_OPTIONS, selection_mode="multi", key=SHOW_KEY,
+                    on_change=_reset, help="Valid now: within its dates. Expired: past its Not After (with Valid now, "
+                                           "either one). Served now: on the domain's website today (Iris Investigate). "
+                                           "Apex: names the analyzed domain itself. Wildcard: names *.domain. "
+                                           "Subdomain: names a host under the domain (www.domain). A certificate can "
+                                           "be several, e.g. Apex + Wildcard; several of these pills show either one.")
     filtered = show_filter(shown, keep)
     if filtered.empty:
-        st.caption(f"No certificate is {', '.join(keep).lower()}: showing them all.")
-    else:
-        shown = filtered
+        st.info(no_match_text(shown, keep), icon=":material/filter_alt_off:")
+        return
+    shown = filtered
     hashes = list(shown["Hash"])
     if st.session_state.get(SELECTED_KEY) not in hashes:      # opened from another page on another domain: show all
-        if st.session_state.get(SELECTED_KEY) in set(certs["Hash"]):
+        if not keep and st.session_state.get(SELECTED_KEY) in set(certs["Hash"]):
             shown = cp.cached_ranked(certs, None, order)
             hashes = list(shown["Hash"])
         else:
@@ -113,7 +128,7 @@ def cert_hero(cert, found, related):
     """The certificate's summary bar: its name, issuer and domains, status pills and what stands out."""
     worst = found["Severity"].iloc[0] if not found.empty else None
     status = [(cert["Status"], "good" if cert["Status"] == "Valid" else "bad")] if cert.get("Status") else []
-    status += [(f"Covers: {cert['Role']}", "info")] if cert.get("Role") else []
+    status += [(f"Covers: {cp.coverage_text(cert)}", "info")] if cp.coverage_text(cert) else []
     status += [("Served now", "good")] if cp._bool(cert.get("Served")) else []
     status += [(f"{len(found)} flag(s) · {worst}", ui.severity_tone(worst))] if worst else [("No flag", "good")]
     issuer = cp.text(cert.get("Issuer Org")) or cp.text(cert.get("Issuer"))
