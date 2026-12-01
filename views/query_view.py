@@ -28,6 +28,9 @@ TOOL_HELP = {
              "tool, reading ~/.bgpdbq.conf) and the same request as curl: the host comes from Settings → API "
              "credentials, an API key from $BGPDB_API_KEY and HTTP auth from $BGPDB_USER / $BGPDB_PASS when used. "
              "Needs the DomainTools network or VPN. The answers are on Evidence → Records → BGPDB Responses",
+    "RIPEstat": "Each RIPEstat data call the run made (routing history and status, RPKI validation, looking glass, AS "
+                "overview and neighbours ...) as the request URL and the same request as curl. RIPEstat is public: no "
+                "key; the requests name this app in `sourceapp`, as RIPE NCC asks",
 }
 LANGUAGE = {"DomainTools Certificates": "sql", "IrisQL": "text", "CertsQL": "text"}
 TABLE_COLUMNS = ["Search", "Target", "Query", "Requests", "Cached", "Cached At", "Status", "Records"]
@@ -57,7 +60,7 @@ def render_query_lens(collected, created=None):
 @st.fragment
 def _render_query_tables(queries, tools):
     """A fragment: picking a tool, filtering or selecting rows reruns only this part, not the whole app."""
-    ui.section("Lookups by tool", help="IrisQL, CertsQL, DomainTools Iris, API, Certificates, DNSDB Scout, VPNDB and BGPDB. Pick a "
+    ui.section("Lookups by tool", help="IrisQL, CertsQL, DomainTools Iris, API, Certificates, DNSDB Scout, VPNDB, BGPDB and RIPEstat. Pick a "
                                          "tool, then select rows to copy only their queries and commands.")
     queries = queries.assign(Requests=request_counts(queries))
     counts = queries.groupby("Tool").size()
@@ -65,7 +68,7 @@ def _render_query_tables(queries, tools):
                                 format_func=lambda t: f"{t} · {counts[t]:,}",
                                 help="Each tool with the number of lookups the run made with it (a lookup reused from "
                                      "the cache counts too; it made no API request)") or tools[0]
-    st.caption(TOOL_HELP[tool])
+    st.caption(TOOL_HELP.get(tool, ""))
     of_tool = queries[queries["Tool"] == tool]
     c_source, c_search = st.columns(2)
     wanted_sources = c_source.multiselect("Source", sorted(of_tool["Source"].unique()), placeholder="All sources",

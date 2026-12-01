@@ -288,6 +288,35 @@ def _render_actions(domain):
             st.code(domain, language="text")
 
 
+PAST_WHEN = {"In window": "In the window", "Past": "Before the window"}
+
+
+def _render_past_ips(ds, domain):
+    """The addresses the domain used before (passive DNS / Domain History) that Iris no longer lists, each one a
+    click away from its IP profile."""
+    from core import ip_profile as ipp
+    past = ipp.past_ips(ds, domain)
+    if past.empty:
+        return
+    earlier = int((past["When"] == "Past").sum())
+    with st.expander(f"Past IPs ({len(past):,}" + (f", {earlier:,} before the window)" if earlier else ")"),
+                     icon=":material/history:"):
+        st.caption("Addresses the domain or a name under it resolved to (passive DNS, Domain History) that are not "
+                   "among its current IPs in Iris Investigate. They are why the IP profile lists them as *Hosting* "
+                   "or *Past hosting*.")
+        shown = past.assign(When=past["When"].map(PAST_WHEN).fillna(past["When"]),
+                            **{c: _local(past[c], ds.timezone) for c in ("First Seen", "Last Seen")})
+        date = st.column_config.DatetimeColumn(format="YYYY-MM-DD")
+        picked = st.dataframe(shown, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                              height=min(320, 35 * (len(shown) + 1) + 3), key=f"profile_past_ips::{domain}",
+                              column_config={"First Seen": date, "Last Seen": date, "Names": st.column_config.Column(
+                                  help="The names that resolved to it: the domain or names under it")})
+        rows = picked.selection.rows if picked and picked.selection else []
+        ip = past.iloc[rows[0] if rows else 0]["IP"]
+        from views.ip_profile_view import open_button as open_ip
+        open_ip(ip, label=f"Open {ip} in IP profile", key="profile_past_ip_open")
+
+
 def domain_hero(domain, iris, ip_count, profile, ranked, verdict, why):
     """The summary bar: the domain, its registrar, age and hosting, its verdict, risk and worst alert as pills, and
     why the score is what it is."""
@@ -390,6 +419,7 @@ def render_profile(ctx):
             ("Mail (MX)", ui.chips(iris["mx_hosts"], mono=True) if iris["mx_hosts"] else "none"),
             ("SPF", ui.mono(iris["spf"][:200]) if iris["spf"] else "")]))
         navigation.link("dns", label="Hosting and DNS of every domain")
+    _render_past_ips(ds, domain)
     window_ips = set(explode_ip_events(ds.pdns_utc[ds.pdns_utc["Domain"] == domain])["IP"].astype(str)) \
         if not ds.pdns_utc.empty else set()
     _render_vpndb(ds, domain, set(ips["IP"].astype(str)) if not ips.empty else set(), window_ips)
@@ -407,7 +437,7 @@ def render_profile(ctx):
 
     c_dns, c_cname = st.columns(2)
     with c_dns:
-        ui.section("Latest DNS records", source="passive DNS", help=f"The {LATEST_PER_TYPE} most recently seen values per record type, "
+        ui.section("Latest passive DNS records", help=f"The {LATEST_PER_TYPE} most recently seen values per record type, "
                                                 "from the passive DNS of the analysis window")
         dns = latest_dns(ds.pdns_utc, domain)
         if dns.empty:

@@ -129,3 +129,13 @@ def test_cluster_indicators_cover_every_source_and_the_share():
     top = rows[(rows["Domain A"] == "sqv5zzx.cc") & (rows["Domain B"] == "xwfa3ak.cc")].iloc[0]
     assert "Anonymizer exit VPN" in top["Shared Indicators"] and "IP 45.1.2.3" in top["Shared Indicators"]
     assert 0 < top["Shared %"] <= 100
+
+
+def test_minhash_is_stable_and_tracks_overlap():
+    a = {("ip", f"10.0.0.{i}") for i in range(40)}
+    b = set(list(a)[:30]) | {("ip", f"10.9.9.{i}") for i in range(10)}
+    sig_a, sig_b = sim.minhash(a), sim.minhash(b)
+    assert len(sig_a) == sim.PERMUTATIONS and sig_a == sim.minhash(set(a))
+    same = sum(x == y for x, y in zip(sig_a, sig_b)) / sim.PERMUTATIONS
+    assert 0.3 < same < 0.9   # true Jaccard 30/50 = 0.6
+    assert sim.minhash(set()) == ()

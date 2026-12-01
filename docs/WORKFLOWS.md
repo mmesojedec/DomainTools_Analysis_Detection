@@ -197,7 +197,8 @@ flowchart TD
 
 Failed Certificate API lookups are retried once, one at a time, after a 5-second pause (bursts of parallel calls
 can return HTTP 503). All HTTP lookups also retry on rate limits and server errors, and so do the DomainTools SDK
-calls (Iris Investigate, Domain History, Account): after 2 s and 4 s on HTTP 429 / 5xx or a connection error. The SDK
+calls (Iris Investigate, Domain History, Account): after 2 s and 4 s on HTTP 429 / 5xx or a connection error. A
+BGPDB or RIPEstat lookup that ran into its read timeout (30 s / 90 s) is not retried: it would only wait as long again. The SDK
 also spaces its calls to each product's per-minute limit. Successful lookups are cached on disk, so re-running the
 same targets, or a new run that repeats a domain, costs no API query for them: for the *Cache lifetime* (default
 1 day), or a source's own lifetime (VPNDB and BGPDB 6 hours by default; Settings → Storage &
@@ -394,6 +395,11 @@ flowchart TD
 - **30 days.** A prefix first seen on the first days of BGPDB's window is *at least that old*, never new.
 - **DNS resolution** adds the routing of the addresses its records reach beyond the hosting IPs (CNAME, MX and NS
   targets, SPF hosts), up to 300 per click, on the DNS resolution page; they show on BGP → *Resolved addresses*.
+- **Slow answers.** Answers take a second or two. A lookup that gets no answer within 30 seconds fails (one *Error*
+  row) and is not sent again, so the steps after it are not held up; 3 in a row count as the host not answering.
+- **RIPEstat alongside.** RIPEstat is a separate service, so it runs at the same time as BGPDB rather than after it:
+  all of it when *BGP routing source* is *Both*, the registration and abuse contact lookups otherwise. Only *Auto*'s
+  RIPEstat routing waits, since it runs only when BGPDB gave no routing.
 - **Cache.** BGPDB answers are kept 6 hours by default (Settings → Storage & cache), so re-running the same IPs costs
   no query within that time. Answers already in the cache are used even when the host does not answer.
 
@@ -406,6 +412,7 @@ and how each finding is decided is in the [User Guide](USER_GUIDE.md#bgp-routing
 
 | Step | What happens | Changes without new lookups? |
 | --- | --- | --- |
+| Open the run | The collection runs in the background (run bar with *Details* and *Stop* on every page); when it is done the run opens on the page it was started from, elsewhere the bar shows *Run ready* with *Open* | — |
 | Analysis window | Records outside the chosen period are left out of detections and charts | Yes |
 | Results toolbar | Window, domains, network (BGPDB origin network, VPNDB verdict), hostnames, Domain History and passive DNS record types, alert severities and confidences, common detection thresholds | Yes |
 | Hostname focus | Passive DNS, certificates and certificate events of a domain narrowed to chosen hostnames | Yes |

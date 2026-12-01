@@ -165,11 +165,24 @@ def live_progress(settings):
                            "cached results for its lifetime on Settings → Storage & cache.")
             if up_next(rows):
                 st.caption(up_next(rows))
+    tracker = plan_tracker(settings, render)
+    tracker.tick(force=True)   # the whole list, waiting, before the first lookup
+    return tracker
+
+
+def plan_tracker(settings, render=None):
+    """The CollectionProgress of `settings`' query plan, the services without a key skipped from the start. Without
+    `render` it only counts (a background run: the page polls it)."""
     tracker = CollectionProgress(query_plan(plan_settings(settings)), render)
     for key, note in rows_without_keys().items():   # services without a key: skipped from the start, not up next
         tracker.skip(key, note)
-    tracker.tick(force=True)   # the whole list, waiting, before the first lookup
     return tracker
+
+
+def running_now(rows):
+    """"DNSDB Scout 3/4, Iris Investigate": the lookup types running, with their counts."""
+    return ", ".join(f"{row.source} {row.done:,}/{row.total:,}" if row.total else row.source
+                     for row in ordered(rows) if row.state == RUNNING)
 
 
 def render_last_collection():

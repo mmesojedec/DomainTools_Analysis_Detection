@@ -251,6 +251,46 @@ def test_auto_skips_ripestat_routing_when_bgpdb_answers(monkeypatch):
     assert {name for name, _ in calls} == {"whois", "abuse_contact"}   # registration only
 
 
+
+def test_ripestat_runs_alongside_bgpdb(monkeypatch):
+    import threading
+
+    from integrations import bgpdb
+    calls, ripe_started = [], threading.Event()
+    _mock_ripestat(monkeypatch, calls)
+    _mock_bgpdb(monkeypatch)
+    whois = ripestat.whois
+
+    def whois_seen(*args):
+        ripe_started.set()
+        return whois(*args)
+    monkeypatch.setattr(ripestat, "whois", whois_seen)
+    lookup_ip = bgpdb.lookup_ip
+    overlapped = []
+
+    def slow_ip(target, *rest):   # BGPDB's first lookup waits for RIPEstat: it only starts if they run side by side
+        overlapped.append(ripe_started.wait(timeout=5))
+        return lookup_ip(target, *rest)
+    monkeypatch.setattr(bgpdb, "lookup_ip", slow_ip)
+    log = collector.StatusLog()
+    for choice in ("auto", "both"):
+        ripe_started.clear()
+        out = ripestat_stage.collect_routing(["ripe.net"], ["193.0.6.139"], pd.DataFrame(), {}, log, 50,
+                                             settings={"bgp_source": choice, "ripestat_registration": True})
+        assert out["bgp_source"] == "BGPDB" and len(out["bgp_registration"]) == 1
+    assert overlapped == [True, True]
+    assert {row["Source"] for row in log.rows} >= {"BGPDB", ripestat.SOURCE}   # RIPEstat's rows land in the run's log
+
+
+def test_fallback_routing_does_not_fetch_the_registration_twice(monkeypatch):
+    calls = []
+    _mock_ripestat(monkeypatch, calls)
+    _mock_bgpdb(monkeypatch, answers=False)
+    out = ripestat_stage.collect_routing(["ripe.net"], ["193.0.6.139"], pd.DataFrame(), {}, collector.StatusLog(), 50,
+                                         settings={"bgp_source": "auto", "ripestat_registration": True})
+    assert out["bgp_source"] == "RIPEstat" and len(out["bgp_registration"]) == 1
+    assert [name for name, _ in calls].count("abuse_contact") == 1   # registration only asks it
+
 def test_the_switch_shows_the_other_source(monkeypatch):
     from streamlit.testing.v1 import AppTest
 
@@ -275,3 +315,15 @@ def test_the_switch_shows_the_other_source(monkeypatch):
     at.button_group(key="test_switch").set_value("RIPEstat").run()
     assert at.markdown[-1].value == "RIPEstat:AS2:AS1"   # the dataset itself is untouched
     assert at.session_state["bgp_view_source"] == "RIPEstat"
+
+
+def test_auto_mode_names_the_registration_first_and_the_routing_as_the_fallback(monkeypatch):
+    from core.use_cases import query_plan
+    monkeypatch.setattr(ripestat_stage, "load_bgpdb_host", lambda: "bgpdb.example")
+    monkeypatch.setattr(ripestat_stage, "_settings", lambda: {"bgp_source": "auto", "ripestat_registration": True})
+    row = next(r for r in query_plan({}) if r["Key"] == "ripestat")
+    assert row["Lookup"].startswith("Registry network object and abuse contact of each IP; only if BGPDB gives no "
+                                    "routing: BGP routing")
+    monkeypatch.setattr(ripestat_stage, "_settings", lambda: {"bgp_source": "both", "ripestat_registration": False})
+    row = next(r for r in query_plan({}) if r["Key"] == "ripestat")
+    assert row["Lookup"].startswith("BGP routing") and "abuse contact" not in row["Lookup"]

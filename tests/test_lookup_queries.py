@@ -168,3 +168,9 @@ def test_lookup_queries_count_cached_lookups_too():
     labels = [e.label for e in at.expander]
     assert labels == ["Queries to copy: all 2 lookup(s) shown", "Commands: all 2 lookup(s) shown"]
     assert any("0 API request(s), 2 reused from the cache" in c.value for c in at.caption)
+
+
+def test_every_tool_has_help():
+    from core.lookup_queries import TOOLS
+    from views.query_view import TOOL_HELP
+    assert [t for t in TOOLS if t not in TOOL_HELP] == []

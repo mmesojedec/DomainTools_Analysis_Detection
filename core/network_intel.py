@@ -59,6 +59,7 @@ def _naive_ts(value):
     return parsed.tz_localize(None) if pd.notna(parsed) else pd.NaT
 
 
+@functools.lru_cache(maxsize=65536)   # ipaddress's is_global walks a list of reserved ranges each call
 def is_public_ip(ip_str):
     ip = _parse_ip(ip_str)
     return ip is not None and ip.is_global

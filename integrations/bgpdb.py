@@ -31,7 +31,7 @@ from integrations.http import USER_AGENT, FetchResult, count_response, describe_
 SOURCE = "BGPDB"
 COMMANDS = ("ip", "prefix", "asn", "route")
 ROUTE_HOPS = 2   # route lookups aggregate the AS paths to their last 2 hops: upstream and origin
-CONNECT_TIMEOUT, READ_TIMEOUT = 10, 60
+CONNECT_TIMEOUT, READ_TIMEOUT = 10, 30   # answers take a second or two; a stuck one fails after 30 s
 UNREACHABLE = "unreachable"   # FetchResult.extras flag: the host did not answer (no connection / connect timeout)
 STOP_AFTER_FAILURES = 3       # consecutive unreachable lookups that stop the rest of the run's BGPDB lookups
 STOPPED = ("BGPDB stopped: the host did not answer {count} lookups in a row (it is only reachable on the DomainTools "
@@ -66,8 +66,9 @@ def _session():
     """A per-thread session retrying transient 5xx errors (BGPDB only reads)."""
     session = getattr(_thread_local, "session", None)
     if session is None:
-        # no connect retries: a host that does not answer (off the VPN) will not answer a second later either
-        retry = Retry(total=2, connect=0, backoff_factor=1.0, status_forcelist=(500, 502, 503, 504),
+        # no connect or read retries: a host that does not answer (off the VPN) will not answer a second later
+        # either, and a lookup that ran into the read timeout would only run into it again (3 x READ_TIMEOUT)
+        retry = Retry(total=2, connect=0, read=0, backoff_factor=1.0, status_forcelist=(500, 502, 503, 504),
                       allowed_methods=frozenset({"GET"}), raise_on_status=False)
         session = requests.Session()
         session.mount("https://", HTTPAdapter(max_retries=retry))

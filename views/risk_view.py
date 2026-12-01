@@ -23,10 +23,16 @@ from views.alert_tools import (
     render_suppression_manager,
 )
 from views.common import chart, table
+from views.triage_console import render_console
 
 SANKEY_PALETTE = [DT_BLUE, DT_GREEN, DT_ORANGE, "#E13A3E", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7"]
 SEVERITY_LABEL_COLORS = {"Critical": "red", "High": "orange", "Medium-High": "orange", "Medium": "violet", "Low": "blue"}
 GROUP_PAGE_SIZE = 20
+LAYOUTS = ["Grouped", "Triage", "Table"]
+LAYOUT_HELP = ("**Grouped** (the default): alerts grouped by finding, domain, cluster or technique; expand one to see "
+               "everything under it (the alerts, related events, indicators, the infrastructure path, raw IOCs) and set "
+               "a verdict per group. **Triage**: a compact queue on the left, the picked alert in a wide inspector on "
+               "the right. **Table**: every alert in one table.")
 ALERT_TABLE_COLUMNS = ["Domain", "Risk", "Risk Evidence", "Threat Type", "MITRE ATT&CK", "Severity", "Confidence", "Status",
                        "Category", "Occurrences", "First Detected", "Runs Seen", "Threat Logic", "Triage Note"]
 ALERT_COLUMN_CONFIG = {
@@ -196,10 +202,10 @@ GROUP_BY_HELP = ("Finding: one group per detection rule across domains. Campaign
 
 def _render_alert_controls(view):
     """Layout, grouping, first-detected filter, and detection reasons in one row. Returns (layout, mode, only_new)."""
-    col_layout, col_mode, col_new, col_reasons = st.columns([0.8, 2.2, 1.9, 1.0], vertical_alignment="bottom")
-    layout = col_layout.radio("Layout", ["Grouped", "Table"], horizontal=True, key="alert_layout")
+    col_layout, col_mode, col_new, col_reasons = st.columns([1.3, 2.0, 1.7, 1.0], vertical_alignment="bottom")
+    layout = col_layout.radio("Layout", LAYOUTS, horizontal=True, key="alert_layout", help=LAYOUT_HELP)
     mode = col_mode.radio("Group by", GROUP_MODES, horizontal=True, key="alert_group_mode", help=GROUP_BY_HELP,
-                          disabled=layout == "Table")
+                          disabled=layout != "Grouped")
     with col_new:
         only_new = render_first_detected_toggle(view)
     if col_reasons.button("Detection reasons", key="detection_reasons", width="stretch",
@@ -208,7 +214,7 @@ def _render_alert_controls(view):
     return layout, mode, only_new
 
 
-def _render_threats(alerts, threats, total_active, timezone="UTC", layout="Grouped", mode="Finding"):
+def _render_threats(alerts, threats, total_active, timezone="UTC", layout="Grouped", mode="Finding", ds=None):
     if total_active == 0:
         st.success(f"Clean: No automated threat patterns matched the {len(threats.evaluated_domains)} domain(s) evaluated by the engine.")
         return
@@ -220,11 +226,14 @@ def _render_threats(alerts, threats, total_active, timezone="UTC", layout="Group
     if layout == "Table":
         table(alerts[[c for c in ALERT_TABLE_COLUMNS if c in alerts.columns]], column_config=ALERT_COLUMN_CONFIG)
         return
-    _render_alert_groups(alerts, threats.correlation, timezone, mode)
+    if layout == "Triage":
+        render_console(alerts, ds, timezone)
+        return
+    _render_alert_groups(alerts, threats.correlation, timezone, mode, ds)
 
 
 @st.fragment
-def _render_alert_groups(alerts, correlation, timezone, mode):
+def _render_alert_groups(alerts, correlation, timezone, mode, ds=None):
     """Grouped findings in a fragment, so paging, raw IOC toggles, and expanders only rerun this section."""
     groups = group_alerts(alerts, mode, correlation)
     caption = f"{len(groups)} group(s) from {len(alerts)} detection(s), most severe first. Expand a group to see its related events."
@@ -235,7 +244,7 @@ def _render_alert_groups(alerts, correlation, timezone, mode):
         groups = groups.iloc[offset:offset + GROUP_PAGE_SIZE]
     st.caption(caption)
     for _, group in groups.iterrows():
-        _render_alert_group(alerts.loc[group["Members"]], group, mode, timezone)
+        _render_alert_group(alerts.loc[group["Members"]], group, mode, timezone, ds)
 
 
 def _span_text(first, last):
@@ -266,7 +275,7 @@ def _render_triage_form(members, key):
             st.rerun()
 
 
-def _render_alert_group(members, group, mode, timezone):
+def _render_alert_group(members, group, mode, timezone, ds=None):
     severity = group["Worst Severity"]
     status = _group_status(members)
     badge = "" if status == "New" else f" :{STATUS_COLORS.get(status, 'gray')}-badge[{status}]"
@@ -293,6 +302,7 @@ def _render_alert_group(members, group, mode, timezone):
                              "Artifact": st.column_config.TextColumn("Artifact", help="Pivotable indicator (certificate hash, IP, ...)")})
 
         key = f"{mode}:{group['Group']}"
+        _render_group_details(members, ds, key)
         col_raw, col_suppress = st.columns([3, 1])
         if col_raw.toggle("Show raw IOC text", key=f"raw_iocs_{key}"):
             for _, row in members.iterrows():
@@ -303,6 +313,36 @@ def _render_alert_group(members, group, mode, timezone):
             for domain, threat_type in dict.fromkeys(zip(members["Domain"], members["Threat Type"])):
                 add_suppression(domain, threat_type, f"Suppressed with group '{group['Label']}'")
             st.rerun()
+
+
+PATH_LIMIT = 3   # alerts whose infrastructure path a group shows (the Triage layout has each one)
+
+
+def _render_group_details(members, ds, key):
+    """The inspector's extras under a group: the indicators to copy and, per alert (the first few), the
+    infrastructure path behind it (domain → IP → prefix → origin, RPKI / IRR, VPNDB)."""
+    from core import alert_path
+    from views.triage_console import indicators, path_card
+    paths = [(row, alert_path.infra_path(ds, row)) for row in members.head(PATH_LIMIT).to_dict("records")] \
+        if ds is not None else []
+    values = list(dict.fromkeys(v for row in members.to_dict("records")
+                                for v in indicators(row, None)))
+    values = list(dict.fromkeys(values + [ip for _, path in paths if not path.empty for ip in path["IP"]]))
+    c_ioc, c_path = st.columns([1, 2])
+    with c_ioc:
+        st.markdown(f"**Indicators** ({len(values)})", help="The evidence's pivotable artifacts and the addresses on "
+                                                            "the infrastructure path, one per line; the copy icon "
+                                                            "copies them all.")
+        if values:
+            st.code("\n".join(values), language=None, height=min(260, 26 * len(values) + 30))
+        else:
+            st.caption("No pivotable indicator in the evidence.")
+    with c_path:
+        shown = [(row, path) for row, path in paths if not path.empty]
+        if shown:
+            ui.show(*[path_card(row["Domain"], path) for row, path in shown])
+            if len(members) > PATH_LIMIT:
+                st.caption(f"The path of the first {PATH_LIMIT} alerts; the Triage layout shows each alert's.")
 
 
 def _hex_to_rgba(hex_code, alpha=0.4):
@@ -389,11 +429,11 @@ def render_risk_lens(ds, profiles, threats, thresholds, view):
     render_run_diff(view)
     selected_cells = render_alert_overview(view.active)
     filtered = render_alert_filters(view, selected_cells)
-    layout, mode = "Grouped", "Finding"
+    layout, mode = LAYOUTS[0], "Finding"
     if not view.active.empty:
         layout, mode, only_new = _render_alert_controls(view)
         filtered = apply_first_detected(filtered, view, only_new)
-    _render_threats(filtered, threats, len(view.active), ds.timezone, layout, mode)
+    _render_threats(filtered, threats, len(view.active), ds.timezone, layout, mode, ds)
     render_suppression_manager(view)
     navigation.jump_button("export", "Export detections, IOCs and reports", button_key="alerts_export",
                            icon=":material/download:",

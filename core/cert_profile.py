@@ -441,3 +441,107 @@ def riskiest(certs, now=None, limit=None, anomalies=None):
              for row in certs.to_dict("records")]
     ordered = certs.assign(_r=ranks).sort_values("_r", kind="stable").drop(columns="_r")
     return ordered.head(limit) if limit else ordered
+
+
+# ---- why the certificate is in the run ---------------------------------------------------------------------------------
+
+SEARCH_SOURCES = {"DomainTools Cert API": "Certificate API", "CertsQL search": "CertsQL"}
+
+
+def coverage(cert, domain):
+    """How the certificate covers the analyzed domain, in words: "names x.com itself", "covers *.x.com", "names
+    mail.x.com under it" or "names neither it nor a name under it"."""
+    covered, d = names(cert), str(domain).lower().rstrip(".")
+    if d in covered:
+        return f"names {domain} itself"
+    if f"*.{d}" in covered:
+        return f"covers *.{domain}"
+    under = sorted(n for n in covered if n.endswith("." + d))
+    if under:
+        return f"names {', '.join(under[:2])}{f' +{len(under) - 2}' if len(under) > 2 else ''} under it"
+    return "names neither it nor a name under it"
+
+
+def connections(ds, digest, alerts=None):
+    """
+    The IP profile's CONNECTION_COLUMNS for one certificate: how it is tied to the analyzed domains, the live ties
+    first. Iris Investigate lists it as served on the domain's website now; the Certificate API (or CertsQL) found it
+    for the domain; it is in the domain's Domain History; the Certificate API saw it served on a host (with the
+    addresses and dates); an alert cites it. Via says how the certificate covers the domain (or the host and IPs).
+    """
+    from core.ip_profile import CONNECTION_COLUMNS, _when, _window_start
+    start, rows, digest = _window_start(ds), [], str(digest)
+
+    def add(origin, relation, via="", source="", first=pd.NaT, last=pd.NaT, when=""):
+        rows.append({"From": origin, "Relation": relation, "Via": via, "Source": source,
+                     "First Seen": pd.to_datetime(first, errors="coerce", utc=True).tz_localize(None)
+                     if pd.notna(first) else pd.NaT,
+                     "Last Seen": pd.to_datetime(last, errors="coerce", utc=True).tz_localize(None)
+                     if pd.notna(last) else pd.NaT, "When": when})
+
+    ssl = getattr(ds, "ssl", None)
+    mine = ssl[ssl["Hash"].astype(str) == digest] if ssl is not None and not ssl.empty and "Hash" in ssl else None
+    if mine is not None and not mine.empty:
+        cert = certificates(mine).iloc[0].to_dict()
+        for (domain, source), group in mine.groupby(["Domain", "Source"], sort=False):
+            covers = coverage(cert, domain)
+            if source == SERVED_SOURCE:
+                add(domain, "Served on its website", covers, "Iris Investigate", when="Now")
+            elif source == "Domain History":
+                seen = pd.to_datetime(group.get("Timestamp", group.get("Date")), errors="coerce", utc=True)
+                last = seen.max()
+                add(domain, "In its Domain History", covers, source, seen.min(), last,
+                    _when(last.tz_localize(None) if pd.notna(last) else last, start))
+            else:
+                add(domain, "Found by certificate search", covers, SEARCH_SOURCES.get(source, source))
+    hosts = getattr(ds, "cert_hostnames", None)
+    if hosts is not None and not hosts.empty and "Cert_SHA256" in hosts:
+        seen = hosts[hosts["Cert_SHA256"].astype(str).str.lower() == digest.lower()]
+        if not seen.empty:
+            stamp = pd.to_datetime(seen.get("Timestamp"), errors="coerce", utc=True)
+            first = pd.to_datetime(seen.get("First Seen"), errors="coerce", utc=True).fillna(stamp)
+            last = pd.to_datetime(seen.get("Last Seen"), errors="coerce", utc=True).fillna(stamp)
+            seen = seen.assign(_first=first, _last=last)
+            for (domain, host), group in seen.groupby(["Domain", "Hostname"], sort=False):
+                ips = ", ".join(dict.fromkeys(str(ip) for ip in group["IP"] if str(ip) not in ("", "nan")))
+                latest = group["_last"].max()
+                add(domain, "Served on a host", f"{host} ({ips})" if ips else host,
+                    ", ".join(sorted(set(group["Source"].astype(str)))) if "Source" in group else "Certificate API",
+                    group["_first"].min(), latest,
+                    _when(latest.tz_localize(None) if pd.notna(latest) else latest, start))
+    cited = citing_alerts(digest, alerts)
+    for row in cited.to_dict("records"):
+        add(str(row.get("Domain", "")), "Cited by an alert", str(row.get("Threat Type", "")),
+            str(row.get("Severity", "")))
+    table = pd.DataFrame(rows, columns=CONNECTION_COLUMNS).drop_duplicates(["From", "Relation", "Via"])
+    order = table["When"].map({"Now": 0, "In window": 1, "": 2, "Past": 3})
+    return table.assign(_o=order).sort_values(["_o", "Last Seen"], ascending=[True, False], na_position="last",
+                                              kind="stable").drop(columns="_o").reset_index(drop=True)
+
+
+def connection_summary(table):
+    """One sentence on the certificate's strongest tie to the analyzed domains, e.g. "Served on x.com's website now
+    (Iris Investigate); it names x.com itself." (or '')."""
+    if table is None or table.empty:
+        return ""
+    row = table.iloc[0]
+    others = table.loc[table["Relation"] != "Cited by an alert", "From"].nunique() - 1
+    more = f" (and {others} more domain(s))" if others > 0 else ""
+    origin, relation, via = row["From"], row["Relation"], row["Via"]
+    first = f"{row['First Seen']:%Y-%m-%d}" if pd.notna(row["First Seen"]) else ""
+    last = f"{row['Last Seen']:%Y-%m-%d}" if pd.notna(row["Last Seen"]) else ""
+    span = (f" on {last}" if first in ("", last) else f" from {first} to {last}") if last else ""
+    past = ", before the analysis window" if row["When"] == "Past" else ""
+    alerts = int((table["Relation"] == "Cited by an alert").sum())
+    tail = f" {alerts} alert(s) cite it." if alerts and relation != "Cited by an alert" else ""
+    if relation == "Served on its website":
+        return f"Served on {origin}'s website now (Iris Investigate){more}; it {via}.{tail}"
+    if relation == "Served on a host":
+        host = via.split(" (")[0]
+        under = f"{more}" if host == origin else f", a host of {origin}{more},"
+        return f"Seen served on {via}{under}{span}{past}.{tail}"
+    if relation == "Found by certificate search":
+        return f"Found for {origin}{more} by a {row['Source']} search; it {via}.{tail}"
+    if relation == "In its Domain History":
+        return f"In {origin}'s Domain History{more}{span}{past}; it {via}.{tail}"
+    return f"Cited by {alerts} alert(s) on {origin}{more}."

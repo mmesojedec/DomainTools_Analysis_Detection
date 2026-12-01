@@ -159,12 +159,26 @@ def render_mitre_view(alerts):
 THREAT_TYPE_KEY = "flt_threat_type"   # Alerts page threat-type filter; links from other pages preset it
 
 
+SEARCH_COLUMNS = ("Domain", "Threat Type", "MITRE ATT&CK", "Category", "Threat Logic", "Triggering IOCs", "Evidence",
+                  "Triage Note", "Risk Evidence")
+
+
+def search_alerts(alerts, query):
+    """A mask of the alerts whose text columns (SEARCH_COLUMNS) contain `query`, ignoring case."""
+    needle = str(query).strip().lower()
+    mask = pd.Series(False, index=alerts.index)
+    for column in SEARCH_COLUMNS:
+        if column in alerts:
+            mask |= alerts[column].astype(str).str.lower().str.contains(needle, regex=False, na=False)
+    return mask
+
+
 def render_alert_filters(view, selected_cells):
     """Status and threat-type filters plus heatmap selection (severity and confidence: results toolbar). Returns the filtered alerts."""
     alerts = view.active
     if alerts.empty:
         return alerts
-    col3, col4 = st.columns([1.4, 2])
+    col3, col4, col5 = st.columns([1.4, 2, 1.6])
     types = sorted(alerts["Threat Type"].astype(str).unique())
     if THREAT_TYPE_KEY in st.session_state:   # preset by a link from another page: keep what this run still has
         st.session_state[THREAT_TYPE_KEY] = [t for t in st.session_state[THREAT_TYPE_KEY] if t in types]
@@ -172,7 +186,13 @@ def render_alert_filters(view, selected_cells):
         statuses = st.multiselect("Status", STATUSES, default=STATUSES, key="flt_status", help=STATUS_HELP)
     with col4:
         chosen = st.multiselect("Threat type", types, key=THREAT_TYPE_KEY, placeholder="Every threat type")
+    with col5:
+        query = st.text_input("Search", key="flt_alert_search", placeholder="Domain, IP, hash, word...",
+                              help="Keeps the alerts whose domain, finding, ATT&CK, logic, IOCs, evidence or note "
+                                   "contain this text (not case sensitive).")
     mask = pd.Series(True, index=alerts.index)
+    if query.strip():
+        mask &= search_alerts(alerts, query)
     if chosen:
         mask &= alerts["Threat Type"].isin(chosen)
     if "Status" in alerts.columns:

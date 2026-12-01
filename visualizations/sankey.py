@@ -7,6 +7,16 @@ import streamlit as st
 
 from config import DT_ORANGE
 
+SANKEY_CERTS = 20   # certificates drawn by default: each is a chart series, and runs can have thousands
+
+
+def default_cert_nodes(cert_nodes, limit=SANKEY_CERTS):
+    """Every certificate node, or the `limit` seen most (most observations first, then first seen) when there are more."""
+    counts = cert_nodes.value_counts(sort=False)
+    if len(counts) <= limit:
+        return list(counts.index)
+    return list(counts.sort_values(ascending=False, kind="stable").index[:limit])
+
 
 @st.fragment
 def render_sankey_fragment(valid_df, target_tz):
@@ -21,16 +31,20 @@ def render_sankey_fragment(valid_df, target_tz):
     valid_df["Cert_Node"] = valid_df["Cert_SHA256"].apply(lambda x: f"Cert: {x[:12]}..." if len(x) > 12 else f"Cert: {x}")
     valid_df["IP_Node"] = valid_df["IP"].apply(lambda x: f"IP: {x}")
 
-    # --- 1. CERT HASH MULTISELECT (ALL CERT HASHES SELECTED BY DEFAULT) ---
+    # --- 1. CERT HASH MULTISELECT (ALL CERT HASHES, OR THE MOST SEEN ONES, SELECTED BY DEFAULT) ---
     all_certs = list(valid_df["Cert_Node"].unique())
+    default_certs = default_cert_nodes(valid_df["Cert_Node"])
 
-    # Automatically re-anchor to ALL certs whenever available certs change or on first load
+    # Automatically re-anchor to the default certs whenever available certs change or on first load
     if ("sankey_all_certs_signature" not in st.session_state or
         st.session_state.sankey_all_certs_signature != sorted(all_certs) or
         "sankey_cert_filter_multiselect" not in st.session_state or
         not st.session_state.sankey_cert_filter_multiselect):
-        st.session_state.sankey_cert_filter_multiselect = all_certs
+        st.session_state.sankey_cert_filter_multiselect = default_certs
         st.session_state.sankey_all_certs_signature = sorted(all_certs)
+    if len(default_certs) < len(all_certs):
+        st.caption(f"{len(all_certs):,} certificates: the {len(default_certs)} seen most are drawn, so the charts stay "
+                   "quick and readable. Add others in the filter, or *Select All* (slow with many).")
 
     col_cf1, col_cf2 = st.columns([4.2, 0.8])
     with col_cf1:

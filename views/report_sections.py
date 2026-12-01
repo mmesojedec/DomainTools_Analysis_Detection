@@ -412,7 +412,7 @@ def section_profiles(b, ctx):
                 b.table(routing, columns=["IP", "Prefix", "Origin", "AS Name", "Status", "Upstream", "Findings"])
         dns = latest_dns(ds.pdns_utc, domain) if b.detail else pd.DataFrame()
         if not dns.empty:
-            b.subheading("Latest DNS records")
+            b.subheading("Latest passive DNS records")
             b.table(dns, max_rows=25)
         if not mine.empty:
             b.subheading("Alerts")

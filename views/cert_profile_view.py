@@ -24,6 +24,20 @@ ORDER_HELP = ("**Most relevant**: valid certificates first; among them the one f
               "**Newest issued**: by Not Before. **Expiring soonest**: valid ones closest to expiry, then the most "
               "recently expired. **Most severe flag**: what stands out most first.")
 
+# The Show pills; a status filter maps to its Status value (Valid now / Expired: either one when both are picked)
+SHOW_OPTIONS = {"Valid now": "Valid", "Expired": "Expired", "Served now": None, "Domain itself": None}
+
+
+def show_filter(certs, keep):
+    """The certificates the Show pills keep: Valid now / Expired (either one), then Served now, then Domain itself."""
+    statuses = [SHOW_OPTIONS[k] for k in keep or () if SHOW_OPTIONS.get(k)]
+    if statuses:
+        certs = certs[certs["Status"].isin(statuses)]
+    if "Served now" in (keep or ()):
+        certs = certs[certs["Served"]]
+    if "Domain itself" in (keep or ()):
+        certs = certs[certs["Role"].isin(["Apex", "Wildcard"])]
+    return certs
 
 def _reset():
     """A new domain, order or filter opens the first certificate of the new list."""
@@ -60,17 +74,12 @@ def render_cert_profile(ds, alerts=None):
     order = c_order.selectbox("Order", cp.ORDERS, key=ORDER_KEY, on_change=_reset, help=ORDER_HELP)
     shown = certs if domain == "All domains" else certs[certs["Domains"].map(lambda v: domain in v)]
     shown = cp.cached_ranked(shown, None if domain == "All domains" else domain, order)
-    keep = c_show.pills("Show", ["Valid now", "Served now", "Domain itself"], selection_mode="multi", key=SHOW_KEY,
-                        on_change=_reset, help="Valid now: within its dates. Served now: on the domain's website "
-                                               "today (Iris Investigate). Domain itself: names the analyzed domain "
-                                               "(Apex) or every name under it (Wildcard).")
-    filtered = shown
-    if "Valid now" in keep:
-        filtered = filtered[filtered["Status"] == "Valid"]
-    if "Served now" in keep:
-        filtered = filtered[filtered["Served"]]
-    if "Domain itself" in keep:
-        filtered = filtered[filtered["Role"].isin(["Apex", "Wildcard"])]
+    keep = c_show.pills("Show", list(SHOW_OPTIONS), selection_mode="multi", key=SHOW_KEY,
+                        on_change=_reset, help="Valid now: within its dates. Expired: past its Not After (with Valid "
+                                               "now, either one). Served now: on the domain's website today (Iris "
+                                               "Investigate). Domain itself: names the analyzed domain (Apex) or "
+                                               "every name under it (Wildcard).")
+    filtered = show_filter(shown, keep)
     if filtered.empty:
         st.caption(f"No certificate is {', '.join(keep).lower()}: showing them all.")
     else:
@@ -90,7 +99,7 @@ def render_cert_profile(ds, alerts=None):
     cert = shown[shown["Hash"] == digest].iloc[0].to_dict()
     parts = ca.profile(cert, certs, ca.cached_run(certs, getattr(ds, "ctl", None)))
     related, found = parts["related"], parts["found"]
-    _render_summary(cert, found, related)
+    _render_summary(cert, found, related, cp.connections(ds, digest, alerts))
     t_anatomy, t_related, t_seen = st.tabs(["Anatomy", "Related certificates", "Where seen"])
     with t_anatomy:
         _render_anatomy(cert, found, parts)
@@ -140,8 +149,11 @@ def cert_tiles(cert, found):
                 note=f"{len(found)} flag(s)")]
 
 
-def _render_summary(cert, found, related):
+def _render_summary(cert, found, related, links=None):
     ui.show(cert_hero(cert, found, related), ui.stats(cert_tiles(cert, found)))
+    from views.ip_profile_view import render_connections
+    render_connections(links, summary=cp.connection_summary(links),
+                       empty="No record of the run ties this certificate to an analyzed domain.")
     ui.section("What stands out", len(found), help="Certificate: the certificate on its own. Issuer baseline, "
                                                     "Certificate Transparency, Other: against the run's other "
                                                     "certificates.")

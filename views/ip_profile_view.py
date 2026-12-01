@@ -23,6 +23,7 @@ from views import navigation, ui
 from views.query_editor import set_query
 
 SELECTED_KEY = "ip_profile_address"
+FROM_KEY = "ip_profile_from"   # the analyzed domain the picker is narrowed to
 EVENTS_DONE_KEY = "ip_profile_events_done"   # addresses whose certificate events were looked up here
 DATE = st.column_config.DatetimeColumn(format="YYYY-MM-DD")
 
@@ -46,7 +47,10 @@ def _label(table):
         row = rows.get(address)
         if row is None:
             return address
-        extras = [row["Kind"]] + ([f"{row['Alerts']} alert(s)"] if row["Alerts"] else []) + \
+        origin = ipp.short_list(row.get("From"))
+        if origin and row["Kind"] == "Past hosting" and pd.notna(row.get("Last Seen")):
+            origin += f" ({row['Last Seen']:%Y})"
+        extras = [row["Kind"]] + ([origin] if origin else []) + ([f"{row['Alerts']} alert(s)"] if row["Alerts"] else []) + \
             ([row["VPNDB"]] if row["VPNDB"] else []) + ([row["Routing"]] if row["Routing"] == "Unauthorized" else [])
         return f"{address} · {' · '.join(extras)}"
     return label
@@ -70,23 +74,43 @@ def render_ip_profile(ctx):
         return
     if picked not in options:
         st.session_state[SELECTED_KEY] = options[0]
-    c_pick, c_count = st.columns([3, 1], vertical_alignment="bottom")
-    address = c_pick.selectbox("IP address or range", options, key=SELECTED_KEY, format_func=_label(table))
-    with c_count.popover(f"All {len(table):,} addresses", icon=":material/list:", width="stretch"):
-        st.dataframe(table, hide_index=True, width="stretch", height=320)
+    origins = sorted({d for v in table["From"] for d in str(v).split(", ") if d}) if not table.empty else []
+    c_from, c_pick, c_count = st.columns([1.2, 3, 1], vertical_alignment="bottom")
+    origin = c_from.selectbox("From", ["All domains", *origins], key=FROM_KEY,
+                              help="Only the addresses tied to this domain (its current IPs, past and present "
+                                   "records, name and mail servers, certificates)")
+    listed = table
+    if origin != "All domains":
+        tied = set(ipp.addresses_from(table, origin))
+        options = [a for a in options if a in tied] or options
+        listed = table[table["Address"].isin(tied)]
+        if st.session_state.get(SELECTED_KEY) not in options:
+            st.session_state[SELECTED_KEY] = options[0]
+    address = c_pick.selectbox("IP address or range", options, key=SELECTED_KEY, format_func=_label(table),
+                               help="Each address with how it ties to the analyzed domains (Kind) and which ones. "
+                                    + " ".join(f"**{k}**: {v}." for k, v in ipp.KIND_HELP.items()))
+    with c_count.popover(f"{'All ' if listed is table else ''}{len(listed):,} addresses", icon=":material/list:",
+                         width="stretch"):
+        st.dataframe(listed, hide_index=True, width="stretch", height=320,
+                     column_config={"Kind": st.column_config.TextColumn(help="How it ties to the analyzed domains"),
+                                    "From": st.column_config.TextColumn(help="The analyzed domains it comes from"),
+                                    "Last Seen": DATE})
     naming = ipp.alerts_naming(alerts, address)
-    _header(ds, address, naming, targets)
+    links = ipp.connections(ds, address, targets)
+    row = table[table["Address"] == address]
+    _header(ds, address, naming, targets, kind=row.iloc[0]["Kind"] if not row.empty else None)
+    render_connections(links)
     _actions(ds, address)
     if is_cidr(address):
         _range(ctx, address, naming)
     else:
-        _single(ctx, address, naming)
+        _single(ctx, address, naming, links)
 
 
 # ---- header and actions -----------------------------------------------------------------------------------------------
 
-def _header(ds, address, naming, targets):
-    kind = ipp.kind_of(address, targets)
+def _header(ds, address, naming, targets, kind=None):
+    kind = kind or ipp.kind_of(address, targets)
     if is_cidr(address):
         network = ipaddress.ip_network(address, strict=False)
         kind += f" · IPv{network.version}, {network.num_addresses:,} addresses"
@@ -160,15 +184,59 @@ def _actions(ds, address):
             st.code(_curls(address), language="bash")
 
 
+NO_TIE = "No record of the run ties it to an analyzed domain: it came from a lookup on another page."
+
+
+def connections_card(links, limit=4, summary=None, empty=NO_TIE):
+    """Why the address (or certificate: `summary` is its sentence) is in the run: the strongest tie in a sentence,
+    then up to `limit` ties as rows."""
+    if links is None or links.empty:
+        return ui.card("Why it's in this run", "how it ties to what was analyzed", empty=empty)
+    rows = []
+    for row in ipp.fold_connections(links).head(limit).to_dict("records"):
+        first, last = ipp._date(row["First Seen"]), ipp._date(row["Last Seen"])
+        dates = (last if first in ("", last) else f"{first} → {last}") if last else ""
+        value = " · ".join(p for p in (row["Relation"], row["Via"] if row["Via"] != row["From"] else "",
+                                       row["Source"], dates, WHEN_TEXT.get(row["When"], "")) if p)
+        rows.append((row["From"], value))
+    when = set(links["When"])
+    tone = "info" if when & {"Now", "In window"} else "warn" if "Past" in when else None
+    status = [(WHEN_TEXT[w], WHEN_TONE[w]) for w in ("Now", "In window", "Past") if w in when]
+    return ui.card("Why it's in this run", "how it ties to what was analyzed", rows, tone=tone, status=status,
+                   lead=ipp.connection_summary(links) if summary is None else summary)
+
+
+WHEN_TEXT = {"Now": "current", "In window": "in the window", "Past": "past (before the window)"}
+WHEN_TONE = {"Now": "good", "In window": "info", "Past": "warn"}
+
+
+def render_connections(links, limit=4, summary=None, empty=NO_TIE):
+    """The card, and every tie in an expander when the card folded or cut some."""
+    ui.show(connections_card(links, limit, summary, empty))
+    if links is not None and len(links) > min(limit, len(ipp.fold_connections(links))):   # rows folded or cut
+        with st.expander(f"All {len(links):,} ties", icon=":material/link:"):
+            st.dataframe(links, hide_index=True, width="stretch", height=min(320, 35 * (len(links) + 1) + 3),
+                         column_config={"First Seen": DATE, "Last Seen": DATE})
+
+
 # ---- one address ------------------------------------------------------------------------------------------------------
 
-def _single(ctx, address, naming):
+def _single(ctx, address, naming, links=None):
     ds = ctx.ds
-    c_host, c_route = st.columns(2)
-    with c_host:
-        _hosting(ds, address)
-    with c_route:
-        _routing(ds, address)
+    if (getattr(ds, "ip_intel", None) or {}).get(address):
+        c_host, c_route = st.columns(2)
+        with c_host:
+            _hosting(ds, address)
+        with c_route:
+            _routing(ds, address)
+    else:       # nothing in Iris: a one-line note, and routing beside registration (no tall half-empty row)
+        st.markdown(hosting_note(ds, address, links), help=HOSTING_NOTE_HELP)
+        if _registration_row(ds, address) is not None:
+            c_route, c_reg = st.columns(2)
+            with c_route:
+                _routing(ds, address, registration=c_reg)
+        else:
+            _routing(ds, address)
     _vpndb(ds, address)
     _names_and_domains(ctx, address)
     _certificates(ctx, address)
@@ -178,6 +246,30 @@ def _single(ctx, address, naming):
 def _hosting(ds, address):
     ui.show(hosting_card(ds, address))
 
+
+HOSTING_NOTE_HELP = ("Hosting (ASN, ISP, country, how many domains share it) comes from Iris Investigate for the run's "
+                     "domains' current IPs. This address is not one of them: an IP target, a past or a resolved "
+                     "address. *Domains on it in Iris* below finds other domains on it (one Iris Investigate query, "
+                     "the same as IrisQL ip matches).")
+
+
+def hosting_note(ds, address, links=None):
+    """One line instead of the Hosting card when Iris has nothing on the address for the run's domains: the run's
+    own tie to it (when and how), the domain's current IPs, and where to find who uses it now."""
+    on = getattr(ds, "target_domains", None)
+    found = on[on["Target"] == address] if on is not None and not on.empty else pd.DataFrame()
+    known = ""
+    records = links[links["Relation"].str.endswith("record")] if links is not None and not links.empty else pd.DataFrame()
+    if not records.empty:
+        row = records.iloc[0]
+        when = ipp._date(row["Last Seen"])
+        current = ipp.current_ips(ds, row["From"])
+        known = (f"{row['From']} last pointed here {when} (passive DNS)" if when else f"{row['From']} pointed here") \
+            + (f"; its current IPs: {', '.join(current[:3])}" if current else "") + ". "
+    more = (f"Iris has {len(found):,} other domain(s) on it now: *Domains on it in Iris* below." if not found.empty
+            else "Who uses it now: *Domains on it in Iris* below (one Iris Investigate query).")
+    return (f":material/dns: **Hosting** · :gray[Iris Investigate] — not a current IP of the run's domains. "
+            f"{known}{more}")
 
 def hosting_card(ds, address):
     """The Hosting card (Iris Investigate): ASN, ISP, country, how many domains share the address (pivot strength)."""
@@ -203,7 +295,8 @@ def hosting_card(ds, address):
     return ui.card("Hosting", "Iris Investigate", rows, tone=tone, status=[(strength, tone)] if strength else ())
 
 
-def _routing(ds, address):
+def _routing(ds, address, registration=None):
+    """The BGP routing card, then the registration (in the `registration` container when given)."""
     from views.bgp_page import source_view
     if getattr(ds, "alt_bgp_source", ""):     # both sources: the switch over the card
         with st.container(horizontal=True, horizontal_alignment="right"):
@@ -211,15 +304,25 @@ def _routing(ds, address):
     else:
         view, source = source_view(ds, "ipp_bgp_source")
     _routing_facts(view, address, source)
-    _registration(ds, address)
+    if registration is None:
+        _registration(ds, address)
+    else:
+        with registration:
+            _registration(ds, address)
+
+
+def _registration_row(ds, address):
+    frame = getattr(ds, "bgp_registration", None)
+    if frame is None or frame.empty or address not in set(frame["IP"].astype(str)):
+        return None
+    return frame[frame["IP"].astype(str) == address].iloc[0]
 
 
 def _registration(ds, address):
     """The address's registry network object and abuse contact (RIPEstat), when the run looked them up."""
-    frame = getattr(ds, "bgp_registration", None)
-    if frame is None or frame.empty or address not in set(frame["IP"].astype(str)):
+    row = _registration_row(ds, address)
+    if row is None:
         return
-    row = frame[frame["IP"].astype(str) == address].iloc[0]
     registered = pd.to_datetime(row.get("Registered"), errors="coerce")
     rows = [("Range", ui.mono(row.get("Range")) if row.get("Range") else ""), ("Net name", row.get("Net Name")),
             ("Organisation", row.get("Organisation")), ("Description", row.get("Description")),

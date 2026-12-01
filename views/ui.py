@@ -70,6 +70,9 @@ CSS = """
 .dt .chip{padding:1px 8px;border-radius:6px;border:1px solid var(--dt-line);background:var(--dt-soft);font-size:12.5px}
 .dt .chip.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .dt .muted{color:var(--dt-mute)}
+.dt .path{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center;padding:7px 12px;border-top:1px solid var(--dt-line)}
+.dt .path .arrow{color:var(--dt-mute);font-size:12px}
+.dt .path .why{flex-basis:100%;font-size:12px;color:var(--dt-mute)}
 </style>
 """
 
@@ -195,7 +198,8 @@ def card(title, source="", rows=(), tone=None, status=(), lead="", empty="", bod
     head = (f'<header><div class="t">{_e(title)}{f"<small>{_e(source)}</small>" if source else ""}</div>'
             f"{pills(status)}</header>")
     extra, body = body, f'<div class="lead">{_e(lead)}</div>' if lead else ""
-    body += f'<div class="lead">{_e(extra)}</div>' if extra else ""
+    if extra:   # paths bring their own padding; anything else is a lead line
+        body += extra if str(extra).startswith('<div class="path">') else f'<div class="lead">{_e(extra)}</div>'
     for row in shown:
         tip = f' title="{_e(row[2])}"' if len(row) > 2 and row[2] else ""
         body += f'<div class="row"><div class="k"{tip}>{_e(row[0])}</div><div class="v">{_e(row[1])}</div></div>'
@@ -235,3 +239,11 @@ def group(title, help=None, container=None):
     (container or st).markdown(
         f'<div style="font-size:20px;font-weight:700;border-top:1px solid rgba(127,127,127,.28);padding-top:14px;'
         f'margin-top:10px">{_e(title)}</div>', help=help, unsafe_allow_html=True)
+
+
+def path(steps, note=""):
+    """One chain, e.g. domain → IP → prefix → origin network: `steps` are text (a chip), Html (a pill) or None (left
+    out), joined by arrows, with an optional note under it. Goes into a card's `body`."""
+    parts = [step if isinstance(step, Html) else chips([step], mono=True) for step in steps if _filled(step)]
+    why = f'<span class="why">{_e(note)}</span>' if note else ""
+    return Html('<div class="path">' + '<span class="arrow">→</span>'.join(parts) + why + "</div>")

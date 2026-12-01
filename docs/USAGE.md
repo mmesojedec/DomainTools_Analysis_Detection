@@ -83,35 +83,53 @@ is in [Pages](USER_GUIDE.md#pages).
   *Hunt map → This hunt* instead, and a run on a **single target** opens on that target's profile: one IP address or
   CIDR range on the [IP profile](#ip-profile), one domain on the Domain profile, one certificate input that found one
   certificate on the Certificate profile (the Summary is one click away). From top to bottom:
-  - the **hunt trail** when this run was started from another run's lead (see [Hunting](USER_GUIDE.md#hunting-triage-status-leads-and-the-hunt-map));
-  - the risk numbers (KPI banner);
-  - every **domain** with its verdict, open alerts and **risk drivers** (select one to open its profile; a
-    **Unicode** column is added for internationalized domains; with VPNDB verdicts a **VPNDB** column says how many
-    of its checked IPs are VPN, proxy or Tor exits and whose, e.g. `1 of 58 IPs: Residential proxy birdproxies`);
-  - with IP or CIDR targets, **IP and range targets**: one row per address or range with what each source returned,
-    and *Open in IP profile* (see [IP and range targets](#ip-and-range-targets)), and VPNDB's **CIDR ranges**;
-  - **Analysis Details**: alerts per severity, domains, IPs, ASNs, name servers, certificates, self-signed
-    certificates, hostnames and passive DNS records, each with a link to the page that lists them (*Self-Signed
-    tab* opens the Certificates page at that tab), and with VPNDB verdicts a **VPNDB** row: IPs checked, VPN /
-    proxy exits, residential proxy exits and Tor relays / exits, with the exits listed in an expander (shared ones
-    counted); and, when the certificates have one, **JA4X** values worth a look (a known tool or device, a
+  the analysis window message (what the window keeps), the **hunt trail** when this run was started from another
+  run's lead (see [Hunting](USER_GUIDE.md#hunting-triage-status-leads-and-the-hunt-map)), then six groups, each under
+  its own heading:
+  - **Overview**: everything at a high level in one place.
+    - A **summary bar**: how many domains were analyzed, their IPs, certificates and hostnames and the first-seen
+      span of the records, with pills for the highest risk and the alerts per severity, and **Riskiest**: the riskiest
+      domain and what drives its score.
+    - The risk tiles: max digital risk (with a bar), high-risk domains, unique DIF fingerprints and the primary
+      threat driver.
+    - The analysis details as tiles: domains, IPs, ASNs, name servers, certificates, self-signed certificates,
+      hostnames and passive DNS records, each with a link to the page that lists them (*Self-Signed tab* opens the
+      Certificates page at that tab).
+    - With VPNDB verdicts, **VPNDB** tiles: IPs checked, VPN / proxy exits, residential proxy exits and Tor relays /
+      exits (coloured when not zero), with the exits listed (shared ones counted) and a link to the VPNDB page.
+    - With BGP routing, **BGP routing** tiles: IPs routed, prefixes, origin networks and routing findings, with a
+      pill per finding (worst first) and a link to the BGP page; what each finding means is at the top of the BGP
+      page (see [BGP routing](#bgp-routing-bgpdb-or-ripestat)).
+    - Every **domain** with its verdict, open alerts and **risk drivers** (select one to open its profile; a
+      **Unicode** column is added for internationalized domains; with VPNDB verdicts a **VPNDB** column says how many
+      of its checked IPs are VPN, proxy or Tor exits and whose, e.g. `1 of 58 IPs: Residential proxy birdproxies`).
+    - With IP or CIDR targets, **IP and range targets**: one row per address or range with what each source
+      returned, and *Open in IP profile* (see [IP and range targets](#ip-and-range-targets)), and VPNDB's **CIDR
+      ranges**.
+  - **Alerts**:
+    - **Top alerts**: the ten most severe alerts with their triage status. Pick a row to open Alerts filtered to that
+      finding.
+    - Under it, on a window shorter than *All time*, the **detections outside the window** (*N older detection(s)*,
+      with the list in an expander); it fills in last.
+    - One row of links: *All N alert(s) with their evidence*, *BGP routing alerts with their evidence* (when there
+      is a routing finding) and *VPNDB alerts with their evidence* (when a hosting IP is an exit).
+    - **Alerts by category**, coloured by severity.
+  - **Infrastructure**: **Linked domains** (the infrastructure clusters in one card, a row each with its strength),
+    **Top shared infrastructure** (hosting networks, registrars, name servers and certificate issuers two or more
+    domains share) and, when the certificates have one, **JA4X** values worth a look (a known tool or device, a
     code-generated layout, or one shared by your domains off public CAs; see
-    [JA4X](USER_GUIDE.md#ja4x-how-certificates-were-generated)); with BGPDB routing a **BGP** block: IPs routed,
-    prefixes, origin networks and routing findings, with a few sentences on who announces the hosting and the worst
-    findings (see [BGP routing](#bgp-routing-bgpdb-or-ripestat));
-  - **Linked domains**: the infrastructure clusters in one sentence each;
-  - **Hunt**: one box with the open alerts to decide, the indicators to confirm first and the leads worth
-    following, the first step, and **Open the Hunt map**. The hunting work itself (alert decisions, *What to check
-    next*, the [Suggested hunt](USER_GUIDE.md#suggested-hunt) and more leads) is on the Hunt map, under the map;
-  - **Top alerts**: the ten most severe alerts with their triage status. Pick a row to open Alerts filtered to that
-    finding;
-  - **Run statistics**: alerts by category, the top shared hosting networks, registrars, name servers and
-    certificate issuers, activity per week, lifecycle (newest domain, domains and certificates expiring within 30
-    days) and data health;
-  - **What's new since the last analysis**: new alerts and new IPs, name servers, MX, certificates, trackers and
-    hostnames, with *Watch this list*;
-  - the use-case plan, when the run was started from a use case;
-  - **Lookups of the last Analyze** (see *Collection progress* below).
+    [JA4X](USER_GUIDE.md#ja4x-how-certificates-were-generated)).
+  - **Hunt**: *Where to go next*, one box with the open alerts to decide, the indicators to confirm first and the
+    leads worth following, the first step, and **Open the Hunt map** (the hunting work itself, alert decisions,
+    *What to check next*, the [Suggested hunt](USER_GUIDE.md#suggested-hunt) and more leads, is on the Hunt map,
+    under the map); and the use-case plan, when the run was started from a use case.
+  - **Activity**: **Activity per week** (registrations, name server and IP changes, new certificates and hostnames)
+    and the **Lifecycle** card (newest domain, registered recently, domains and certificates expiring within 30
+    days).
+  - **This run**: **What's new since the last analysis** (new alerts, resolved, new IPs, name servers, MX,
+    certificates, trackers and hostnames as tiles, with *Watch this list*), **Data health** (a card with the lookups
+    OK, partial and failed as pills, no data, from cache, the oldest cached result) and **Lookups of the last
+    Analyze** (see *Collection progress* below).
 - **IP profile** shows one IP address or CIDR range on one screen (hosting, BGP routing, VPNDB, the domains and
   certificates seen on it, alerts; a range view for CIDR targets); see [IP profile](#ip-profile). IP and CIDR targets
   are there, not on the Domain profile.
@@ -120,12 +138,15 @@ is in [Pages](USER_GUIDE.md#pages).
   based on; a note when Proximity is high while Malware, Phishing and Spam are low, see [Possible domain
   hijack](#possible-domain-hijack)), DIF, *Why this score*, your verdict on the domain, an
   action row, and one card per source: **Registration** and **Hosting** (Iris Investigate: registrar and dates, current IPs with ASN,
-  ISP and country, name servers) and **VPNDB** (which VPN or proxy provider operates behind each IP: every checked IP of the domain with
+  ISP and country, name servers; under them, a collapsed **Past IPs** list: the addresses the domain or a name under
+  it resolved to in passive DNS or Domain History that Iris no longer lists, each with its record type, the names,
+  first and last seen, and whether it was *In the window* or *Before the window*; pick one and open its IP profile.
+  They are the addresses the IP profile calls *Hosting* or *Past hosting*) and **VPNDB** (which VPN or proxy provider operates behind each IP: every checked IP of the domain with
   where it was seen, category, provider, confidence, sharing, IOC value, Tor role, network and country, exits first)
   and **BGP routing** (BGPDB: the domain's IPs with their prefix, usual origin network and its RPKI / IRR status,
   how many networks announced the prefix, RIR and Iris country, upstream; the origin networks' registration dates and
   the routing findings, with links to the alerts and the BGP page),
-  its alerts, latest DNS records, CNAME chains, newest certificates (with their JA4X and the JA4X worth a look) and latest Domain History changes, with links to
+  its alerts, latest passive DNS records, CNAME chains, newest certificates (with their JA4X and the JA4X worth a look) and latest Domain History changes, with links to
   the full pages. The action row has:
   - **Where else seen**: *Runs → Indicator Sightings* for the domain (local files, no API query);
   - **Similar domains / IPs in IrisQL**: opens IrisQL with `DOMAIN CONTAINS "<name>"` for a domain, `ip matches
@@ -206,7 +227,25 @@ dataset** on *Data → Saved datasets*.
 | **Use case** / **Options** | Sidebar, *Analyst options → Selection*. The use case or profile picked on the Start page (*changed* when you changed its options afterwards), and one line naming the collection options of the next run, with *Change collection options* (the Settings page). |
 | **API credentials** | Sidebar, *Analyst options → Selection*. One line saying how many services have credentials; the full matrix, and a form to enter keys, is under *Settings → API credentials* (see [API Credentials panel](INSTALLATION.md#api-credentials-panel)). |
 
-**Collection progress.** While Analyze runs, its status box shows a progress bar with the share done and the time
+**Runs in the background.** Analyze, *Run again*, *Analyze now* on a lead and a hunt step collect in the
+background, so you keep using the app, and the run you had open, while the new one collects:
+
+- The page scrolls to the top and shows the **run bar**: the targets, the share done, the time elapsed and the lookups
+  running now (for example *Run of a.com, b.com +2 · 42% · 1:42 · DNSDB Scout 3/4*), with the full checklist under it
+  (*Lookups of this run*).
+- The bar stays pinned under the top menu while you scroll or open other pages. **Details** shows the checklist from
+  anywhere; **Stop** ends the run once the lookup type in progress finishes. A stopped run loads nothing, but its
+  lookups stay in the lookup cache, so running it again reuses them.
+- When the run is done, it opens by itself if you are still on the page you started it from (its Summary, or the
+  profile of a single target). Anywhere else the bar turns into **Run ready** with **Open**, so you are not pulled
+  away from what you are reading; *Dismiss* closes it without opening.
+- One run at a time: asking for another while one is going asks first (*Stop this run and start the new one* or
+  *Keep this run*). Loading a saved dataset does not wait.
+- Reloading or reopening the tab keeps the run: the new tab picks up the run nobody has opened yet.
+- The certificate review steps come before the background part, and the short *Analyzing the collected data* step
+  runs when the run opens.
+
+**Collection progress.** While Analyze runs, the run bar's checklist shows a progress bar with the share done and the time
 elapsed, and one line per lookup of the run (the lookups of the use case card). Finished lookups come first, in the
 order they finished, then the running ones; the rest are listed under *Up next* until they start. Each line starts
 with how much of it is done (**100%**, a running share such as **40%**, or **skipped**) and counts the lookups
@@ -358,8 +397,8 @@ focus (the analysis window stays).
 Each control's label says what it holds, e.g. *Domains · 2 of 5*, *Alerts · filtered* or *Detection · 1 changed*.
 
 A change takes about a second on a large run: the pages update from the analysis kept in memory, and the count of
-detections outside the window (it runs the rules on the full history) fills in last, under the window banner of
-Summary and Alerts.
+detections outside the window (it runs the rules on the full history) fills in last: under the window banner
+of Alerts, and under *Top alerts* on the Summary.
 
 **Window wider than the fetched history.** Domain History is the one source fetched for a period (*Domain History
 period* on Settings). When the window starts before the history this live run fetched, a note under the toolbar says
@@ -584,10 +623,30 @@ The **IP profile** page (*Overview*) shows one IP address or CIDR range of the r
 domain and the Certificate profile a certificate. Everything on it comes from the loaded data, with no request; the
 lookups a hosting IP did not get in the run can be made from it, one click each.
 
-**Which addresses.** The picker lists, in this order, the IP and CIDR targets, the analyzed domains' hosting IPs (passive
-DNS A / AAAA records, Iris, BGPDB, VPNDB) and the addresses the [DNS resolution](#dns-resolution) reached, each with what
-stands out (alerts, VPNDB verdict, an unauthorized route); within a group the ones with the most to see come first.
-*All N addresses* lists them as a table. A range's own addresses are not in the picker: they are on its range view.
+**Which addresses.** The picker lists every address the run reached, each with its **kind** (how it ties to the
+analyzed domains), **which domains** it came from, and what stands out (alerts, VPNDB verdict, an unauthorized route).
+The kinds, in the picker's order:
+
+| Kind | Means |
+| --- | --- |
+| IP target / Range target | Entered as a target |
+| Current hosting | A current IP of an analyzed domain (Iris Investigate) |
+| Hosting | An analyzed domain, or a name under it, resolved to it inside the analysis window (passive DNS) |
+| Name server / Mail server | The address of an analyzed domain's current name or mail server (Iris Investigate) |
+| Resolved | Reached by the [DNS resolution](#dns-resolution) of the domains' records |
+| Past hosting | Resolved to it only before the analysis window, with the year in the picker: an old IP, not a current one |
+| Certificate | A certificate of the run was served on it or names it |
+| Lookup context | Only asked about by the VPNDB or BGP lookups around a hosting IP |
+
+Within a kind, the addresses with the most to see come first. **From** narrows the picker to one analyzed domain's
+addresses; *All N addresses* lists them as a table with the kind, the domains and the last sighting. A range's own
+addresses are not in the picker: they are on its range view.
+
+**Why it's in this run** sits under the header: one sentence on the strongest tie (for example *ignorelist.com
+resolved to it (A record) on 2019-11-05, before the analysis window: a past IP, not a current one*), then each tie:
+the domain, how (target, current IP, name or mail server, an A / AAAA record and the name that had it, DNS resolution,
+a certificate served on it or naming it), the source, first and last seen, and whether it is **current**, **in the
+window** or **past**. Several certificates or records of one kind fold into one row; *All N ties* lists them all.
 
 **The header** names the address, its kind and IP version (a range: how many addresses), and badges: routing status
 (Valid / Unauthorized / Not in RPKI / IRR), the VPNDB verdict and provider, a Tor role, *CDN* or *Private / reserved*,
@@ -605,7 +664,7 @@ this one) and *Copy* (the address, and the BGPDB and DNSDB lookups as curl comma
 
 | Card | From | What it shows |
 | --- | --- | --- |
-| Hosting | Iris Investigate | ASN, ISP, country, how many domains Iris has on the IP (a strong, useful or weak pivot), the run's domains on it now |
+| Hosting | Iris Investigate | ASN, ISP, country, how many domains Iris has on the IP (a strong, useful or weak pivot), the run's domains on it now. When it is not a current IP of the run's domains, a one-line note replaces the card: which domain last pointed to it and when, that domain's current IPs, and *Domains on it in Iris* to find who uses it now (the same as IrisQL `ip matches`); BGP routing moves up (beside Registration when there is one) |
 | BGP routing | BGPDB or RIPEstat | The announced prefix, the origin network and its status, RIR, announced since, route collectors (RIPEstat: RIS peers seeing it), other origins seen, every upstream, the more-specific prefixes inside it; a link to the BGP page |
 | Registration | RIPEstat | The address's registry network object (range, net name, organisation, type, country, registration date) and abuse contact, when the run looked them up |
 | VPN, proxy and Tor | VPNDB | The IP card: verdict, the full answer, weekly history, where the run saw it, its place in the Tor network. An IP the run did not check fetches its full verdict from the *Full VPNDB answer* tab (2 VPNDB queries). IPv6: not collected by VPNDB |
@@ -646,10 +705,17 @@ The **Order** is one of:
 - **Expiring soonest**: valid ones closest to expiry, then the most recently expired.
 - **Most severe flag**: what stands out most first.
 
-**Show** narrows the list to *Valid now*, *Served now* or *Domain itself* (Apex or Wildcard). Changing the domain,
+**Show** narrows the list to *Valid now*, *Expired*, *Served now* or *Domain itself* (Apex or Wildcard). *Valid now* and *Expired* together show either one; the other filters narrow further. Changing the domain,
 order or filter opens the list's first certificate. The page reads certificate dates in every form the sources give
 them: ISO text from the Certificate API, and YYYYMMDD text or numbers from Iris Investigate and Domain History. When
 several sources list the same certificate, it keeps the richest row.
+
+**Why it's in this run** sits under the summary, as on the IP profile: one sentence on the certificate's strongest tie
+to an analyzed domain (for example *Served on example.com's website now (Iris Investigate); it names example.com
+itself.*), then each tie: the domain, how (*Served on its website* now in Iris, *Served on a host* with the hostname
+and addresses the Certificate API saw it on, *Found by certificate search* in the Certificate API or CertsQL, *In its
+Domain History*, *Cited by an alert*), how it covers the domain (names it itself, covers `*.domain`, names names under
+it, or none of them), the source, the dates and whether that is **current**, **in the window** or **past**.
 
 Other places open a certificate here: *Domain's certificate in Certificate profile* on the Domain profile (the most
 relevant one), the Certificates page's *Families & anomalies* and *Field breakdown* tabs and the related certificates
@@ -1078,9 +1144,10 @@ page through the whole relay list (`/tor/relays`).
     Investigate (domains on the IP, ASN, ISP, country), its /24 and network with their known exits, and the CIDR
     targets it is in;
   - *Tor network*: its network's, prefix's and country's share of Tor exit traffic.
-- **DNS & Hosting** opens with a one-line VPNDB summary and a link to the VPNDB page, above its tabs (*Timeline*,
+- **DNS & Hosting** opens with a small VPNDB card (IPs checked, a pill per exit category) and a link to the VPNDB
+  page, above its tabs (*Timeline*,
   *Subdomains & IPs*, *Web & TXT*, *Campaign & hosting*; only the open tab is drawn).
-- **Summary**: a *VPNDB* column in the Domains table and a *VPNDB* row in Analysis Details
+- **Summary**: a *VPNDB* column in the Domains table and *VPNDB* tiles in the Overview
   (see the Summary walkthrough above).
 - **Domain profile**: its own *VPNDB* card, apart from the Iris Investigate cards:
   every checked IP of the domain, exits first, with **Seen in** (*Iris (now)*, *passive DNS* in the window, or
@@ -1274,7 +1341,10 @@ They are shown on the BGP page's **Registration** tab and the IP profile's **Reg
 
 ### The BGP page
 
-**The BGP page** (Infrastructure → BGP) has nine tabs, each with *How to read this*:
+**The BGP page** (Infrastructure → BGP) opens with a summary bar (how many IPs, prefixes and origin networks, the
+source and a pill per finding) and an **In brief** card: who announces the hosting (the top networks and their IP
+counts), how many usual announcements RPKI or IRR authorize, and the three worst findings in a sentence each. Then
+nine tabs, each with *How to read this*:
 
 1. **Overview**: the routing findings (also alerts) and one row per hosting IP with its prefix, usual origin, status
    (*Valid*, *Unauthorized*, *Not in RPKI / IRR*), how many networks announced it, RIR and Iris country, and its
@@ -1334,9 +1404,9 @@ Elsewhere in the app:
   finding names (an unauthorized origin, for one), as `anomalous-activity`, never as malicious on its own.
 - **Runs**: *Hosting Moved to a New Network* compares each domain's routing with its latest earlier saved run.
 
-The Summary's *Analysis Details* has a **BGP** block (IPs routed, prefixes, origin networks, routing findings, and a
-few sentences on who announces the hosting and the worst findings), DNS & Hosting a one-line summary, and each Hunt map
-box a BGP line. Export & report has *BGP routing per IP*, *BGP routing findings*, *BGP origins*, *AS paths*, *BGP
+The Summary's Overview has **BGP routing** tiles (IPs routed, prefixes, origin networks, routing findings) with a pill
+per finding, DNS & Hosting a small BGP card with the same pills, and each Hunt map box a BGP line. The few sentences
+on who announces the hosting and the worst findings are the **In brief** card at the top of the BGP page. Export & report has *BGP routing per IP*, *BGP routing findings*, *BGP origins*, *AS paths*, *BGP
 networks* and *More-specific prefixes*. How the findings are decided is in the
 [User Guide](USER_GUIDE.md#bgp-routing-rules).
 

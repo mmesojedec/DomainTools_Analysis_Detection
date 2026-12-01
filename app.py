@@ -3,13 +3,12 @@
 import dataclasses
 import hashlib
 import pickle
-from contextlib import nullcontext
 
 import pandas as pd
 import streamlit as st
 
 from config import SEED_MAX_TARGETS, SETTINGS_FILE, SUPPRESSIONS_FILE, TRIAGE_FILE
-from core import bgp
+from core import bgp, run_jobs
 from core.account import unavailable_stages
 from core.allowlist import ALLOWLIST_SETTING
 from core.api_usage import queries_by_product
@@ -39,8 +38,7 @@ from integrations.certificates import merge_search_certs
 from integrations.collector import collect_all, resolve_seeds, restore_cached_chases, restore_cached_resolutions
 from integrations.credentials import clear_credential_cache
 from integrations.http import StatusLog
-from integrations.progress import tracking
-from views import idn_display, navigation
+from views import idn_display, navigation, run_panel
 from views.account_view import render_account_page
 from views.alert_tools import AlertView
 from views.anonymizer_view import render_anonymizer_summary
@@ -52,7 +50,7 @@ from views.certsql_view import CERTS_KEY as CERTSQL_CERTS_KEY
 from views.certsql_view import ORIGIN_KEY as CERTSQL_ORIGIN_KEY
 from views.certsql_view import render_certsql_page
 from views.cname_view import render_cname_lens
-from views.collection_progress import PROGRESS_KEY, live_progress
+from views.collection_progress import PROGRESS_KEY, plan_tracker
 from views.collection_progress import summary as collection_summary
 from views.common import empty_state, install_copy_fallback, render_outside_window, render_window_banner
 from views.dnsdb_view import ORIGIN_KEY as DNSDB_ORIGIN_KEY
@@ -246,7 +244,7 @@ def run_collection(settings, direct=False):
                        "IPs are not offered).")
             return
         collect_targets(settings, list(dict.fromkeys(plain + selected)), preview["seeds"], preview["resolution"],
-                        selected)
+                        selected, direct=True)
         return
     st.session_state.pop("seed_query_editor", None)
     st.session_state.seed_queries = {"settings": settings, "plain": plain, "items": seeds}
@@ -288,67 +286,66 @@ def landing(collected, resolution=None):
     return ("profile", {"profile_domain": domains[0]}) if len(domains) == 1 else ("summary", {})
 
 
-def collect_targets(settings, targets, seed_inputs=(), resolution=None, selected=(), host_focus=None):
+def collect_targets(settings, targets, seed_inputs=(), resolution=None, selected=(), host_focus=None, direct=False):
     """
-    Collects all telemetry for `targets` and activates it; certificate-input provenance is attached when given.
+    Starts collecting all telemetry for `targets` in the background (core.run_jobs; the run bar shows its progress
+    on every page); finish_collection() activates it once it is done. Certificate-input provenance is attached then.
     `host_focus` ({apex: [hostnames]}) is the initial hostname focus; those hostnames are looked up on their own only
-    where an apex lookup stopped at its limit.
+    where an apex lookup stopped at its limit. `direct`: a suggested-hunt step (it does not open a page when done).
     """
     products = account_products() if not settings.vpndb_only else None   # at most one query an hour
-    with st.status("Collecting telemetry...", expanded=True) as status:
-        skipped = skipped_products_note(products)
-        if skipped:
-            st.warning(skipped + ". See the Account page.", icon=":material/block:")
-        tracker = live_progress(settings)
-        with refreshing() if settings.fresh else nullcontext(), tracking(tracker):   # fresh: refresh cached results
-            collected = collect_all(
-                targets,
-                settings.dnsdb_limit,
-                include_ct=settings.include_ct,
-                ct_max_hashes=settings.ct_max_hashes,
-                progress=lambda label: status.update(label=label, expanded=True),   # keeps the checklist in view
-                pivot_ips=settings.pivot_ips,
-                pivot_max_ips=settings.pivot_max_ips,
-                txt_records=settings.txt_records,
-                caa_lookup=settings.caa_lookup,
-                cname_lookup=settings.cname_lookup,
-                vpndb_check=settings.vpndb_check,
-                vpndb_only=settings.vpndb_only,
-                vpndb_max_ips=settings.vpndb_max_ips,
-                vpndb_details=settings.vpndb_details,
-                vpndb_context=settings.vpndb_context,
-                bgp_check=settings.bgp_check,
-                bgp_max_ips=settings.bgp_max_ips,
-                bgp_context=settings.bgp_context,
-                seed_hits=resolution.hits if resolution is not None else None,
-                host_focus=host_focus,
-                history_days=settings.history_days,
-                history_max=settings.history_max,
-                pdns_base=incremental_base(target_set_key(run_key_labels(targets, seed_inputs)), "DNSDB Scout",
-                                           settings.dnsdb_limit) if settings.pdns_incremental else None,
-                unavailable=unavailable_stages(products),
-            )
-        tracker.close()
-        st.session_state[PROGRESS_KEY] = tracker.snapshot()
-        errors = sum(1 for row in collected.statuses if row["Status"] == "Error")
-        done = f"Collection complete: {collection_summary(st.session_state[PROGRESS_KEY])}"
-        status.update(
-            label=f"{done} ({errors} source error(s) - see the Data sources page)" if errors else done,
-            state="error" if errors and not collected.has_data else "complete",
-            expanded=False,
-        )
+    pdns_base = incremental_base(target_set_key(run_key_labels(targets, seed_inputs)), "DNSDB Scout",
+                                 settings.dnsdb_limit) if settings.pdns_incremental else None
+    options = dict(
+        include_ct=settings.include_ct, ct_max_hashes=settings.ct_max_hashes, pivot_ips=settings.pivot_ips,
+        pivot_max_ips=settings.pivot_max_ips, txt_records=settings.txt_records, caa_lookup=settings.caa_lookup,
+        cname_lookup=settings.cname_lookup, vpndb_check=settings.vpndb_check, vpndb_only=settings.vpndb_only,
+        vpndb_max_ips=settings.vpndb_max_ips, vpndb_details=settings.vpndb_details,
+        vpndb_context=settings.vpndb_context, bgp_check=settings.bgp_check, bgp_max_ips=settings.bgp_max_ips,
+        bgp_context=settings.bgp_context, seed_hits=resolution.hits if resolution is not None else None,
+        host_focus=host_focus, history_days=settings.history_days, history_max=settings.history_max,
+        pdns_base=pdns_base, unavailable=unavailable_stages(products))
+
+    def collect(progress):   # in the worker thread: no Streamlit call
+        return collect_all(list(targets), settings.dnsdb_limit, progress=progress, **options)
+
+    context = {"settings": settings, "seed_inputs": list(seed_inputs), "resolution": resolution,
+               "selected": list(selected), "direct": direct,
+               "origins": [st.session_state.pop(k, None) for k in (IRISQL_ORIGIN_KEY, CERTSQL_ORIGIN_KEY,
+                                                                    DNSDB_ORIGIN_KEY)],   # targets from a query page
+               "search_hits": st.session_state.pop(CERTSQL_CERTS_KEY, None),
+               "hunt_parent": st.session_state.get(HUNT_PARENT_KEY),
+               "run_options": st.session_state.get(RUN_OPTIONS_KEY)}
+    run_panel.start(targets, plan_tracker(settings), collect, context, st.session_state.get(CURRENT_PAGE_KEY, ""),
+                    note=skipped_products_note(products), wrap=refreshing if settings.fresh else None)
+
+
+def finish_collection(job):
+    """A finished background run (claimed by this session): its checklist, provenance, offline copy and activation."""
+    context, collected, settings = job.context, job.collected, job.context["settings"]
+    st.session_state[PROGRESS_KEY] = job.tracker.snapshot()
+    st.session_state[LAST_SETTINGS_KEY] = settings
+    st.session_state[RUN_OPTIONS_KEY] = context["run_options"]
+    if context["hunt_parent"]:
+        st.session_state[HUNT_PARENT_KEY] = context["hunt_parent"]
+    else:
+        st.session_state.pop(HUNT_PARENT_KEY, None)
+    errors = sum(1 for row in collected.statuses if row["Status"] == "Error")
+    done = f"Collection complete: {collection_summary(st.session_state[PROGRESS_KEY])}"
+    st.toast(f"{done} ({errors} source error(s) - see the Data sources page)" if errors else done,
+             icon=":material/error:" if errors and not collected.has_data else ":material/task_alt:")
+    resolution, selected = context["resolution"], context["selected"]
     if resolution is not None:
-        collected.seed_inputs = list(seed_inputs)
+        collected.seed_inputs = list(context["seed_inputs"])
         collected.seeds = resolution.seeds
         derived = resolution.derived
         collected.derived = derived[derived["Target"].isin(selected)].drop(columns="Analyze").reset_index(drop=True) \
             if not derived.empty else derived
         collected.statuses = list(resolution.statuses) + list(collected.statuses)
-    for origin_key in (IRISQL_ORIGIN_KEY, CERTSQL_ORIGIN_KEY, DNSDB_ORIGIN_KEY):   # targets from a query page
-        origin = st.session_state.pop(origin_key, None)
+    for origin in context["origins"]:   # targets from a query page
         if origin:
             collected.statuses = [origin] + list(collected.statuses)
-    search_hits = st.session_state.pop(CERTSQL_CERTS_KEY, None)
+    search_hits = context["search_hits"]
     if search_hits:   # the certificates that picked the targets, even when the per-domain lookups do not return them
         collected.ssl = merge_search_certs(collected.ssl, search_hits, collected.targets)
     created = pd.Timestamp.now(tz="UTC").isoformat()
@@ -365,6 +362,14 @@ def collect_targets(settings, targets, seed_inputs=(), resolution=None, selected
             origin["offline_id"] = manifest["id"]
             st.toast(f"Offline copy saved ({format_size(manifest['size_bytes'])}).")
     _activate_dataset(collected, key, created, origin, save_run=True)
+
+
+def open_new_run(resolution=None):
+    """Opens a run that was just loaded: the hunt map when it grows a hunt, else its Summary or lone target's profile."""
+    if (st.session_state.get(HUNT_PARENT_KEY) or {}).get("id") and navigation.page("hunt_tree") is not None:
+        navigation.open_tab("hunt_tree", "hunt_map_tab", "This hunt")   # a run that grows a hunt: its map
+    page_key, state = landing(st.session_state.get("collected"), resolution)
+    navigation.go(page_key, **state)
 
 
 def load_offline(settings):
@@ -830,6 +835,15 @@ def main():
         st.session_state[HUNT_PARENT_KEY] = {"id": hunt.get("id"), "via": hunt.get("via")}
     elif settings.run:
         st.session_state.pop(HUNT_PARENT_KEY, None)
+    queued = st.session_state.pop(run_panel.START_KEY, None)   # the going run was stopped for this one
+    if queued:
+        settings, direct = queued["settings"], queued["direct"]
+        if queued["hunt_parent"]:
+            st.session_state[HUNT_PARENT_KEY] = queued["hunt_parent"]
+    elif settings.run and settings.mode != "offline" and run_jobs.running():   # one run at a time: ask first
+        st.session_state[run_panel.QUEUED_KEY] = {"settings": settings, "direct": direct,
+                                                  "hunt_parent": st.session_state.get(HUNT_PARENT_KEY)}
+        settings = dataclasses.replace(settings, run=False)
     loaded = st.session_state.get("collected")
     toolbar_page = navigation.current_key(nav) in TOOLBAR_PAGES and loaded is not None and loaded.has_data
     window_choice, timezone = render_analyst_options(navigation.page("settings"), show_window=not toolbar_page)
@@ -838,20 +852,24 @@ def main():
     thresholds = current_thresholds()
     CTX = Context(timezone, window, thresholds)
 
-    before = st.session_state.get("collected")
+    page = navigation.current_key(nav)
     if settings.run:
         if settings.mode == "offline":
+            before = st.session_state.get("collected")
             st.session_state.apex_conversions = []
             st.session_state.idn_conversions = []
             load_offline(settings)
+            if st.session_state.get("collected") is not before:
+                open_new_run()
         else:
-            run_collection(settings, direct=direct)
-        if st.session_state.get("collected") is not before and not st.session_state.get("seed_queries") \
-                and not direct:
-            if (st.session_state.get(HUNT_PARENT_KEY) or {}).get("id") and navigation.page("hunt_tree") is not None:
-                navigation.open_tab("hunt_tree", "hunt_map_tab", "This hunt")   # a run that grows a hunt: its map
-            page_key, state = landing(st.session_state.get("collected"))   # its Summary, or a lone target's profile
-            navigation.go(page_key, **state)
+            run_collection(settings, direct=direct)   # a background run (or the certificate review steps first)
+    job = run_panel.session_job()
+    if run_panel.should_open(job, page) and run_jobs.claim(job):
+        run_panel.forget()
+        finish_collection(job)
+        if not job.context.get("direct"):
+            open_new_run(job.context.get("resolution"))
+    run_panel.render(page)
     render_apex_notice(st.session_state.get("apex_conversions"))
     render_idn_notice(st.session_state.get("idn_conversions"))
 
@@ -875,8 +893,6 @@ def main():
             selected, host_focus = choice
             targets = list(dict.fromkeys(preview["plain"] + selected))
             collect_targets(preview["settings"], targets, preview["seeds"], preview["resolution"], selected, host_focus)
-            page_key, state = landing(st.session_state.get("collected"), preview["resolution"])
-            navigation.go(page_key, **state)
         st.rerun()
 
     collected = st.session_state.get("collected")
@@ -892,6 +908,5 @@ def main():
     if nav.url_path != "account":   # the Account page shows them with its tables
         render_quota_banners()
     nav.run()
-
 
 main()

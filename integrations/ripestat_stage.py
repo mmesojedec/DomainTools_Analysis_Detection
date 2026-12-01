@@ -4,7 +4,9 @@ answers as received) from RIPE RIS through RIPEstat, and the registration of eac
 and abuse contact). Used for routing when Settings → BGP routing source says so (Auto: when there is no BGPDB host),
 and for registration alone next to BGPDB.
 """
+import contextvars
 import ipaddress
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import pandas as pd
 
@@ -23,7 +25,7 @@ from integrations import progress, ripestat
 from integrations.bgp_stage import _bgp_logged
 from integrations.credentials import load_bgpdb_host
 from integrations.fetch_runner import _parallel, _safe_call
-from integrations.http import FetchResult
+from integrations.http import FetchResult, StatusLog
 
 
 def _settings():
@@ -254,24 +256,49 @@ def collect_routing(domains, ip_targets, pdns, enrichment, log, max_ips, context
     The run's BGP routing from the sources Settings picks (routing_plan), as CollectedData fields: bgp_* = the source
     the alerts use (BGPDB when it gave routing, else RIPEstat), alt_bgp_* = the other source's tables (shown with the
     BGP page's switch), bgp_source / alt_bgp_source their names, bgp_raw every answer of both, bgp_registration.
+    The two services are separate hosts, so RIPEstat runs alongside BGPDB instead of after it: all of it when it is
+    asked anyway ("always"), else the registration lookups; only the fallback routing waits for BGPDB's answer.
     """
     from integrations.bgp_stage import collect_bgp
     use_bgpdb, ripe = routing_plan(settings)
     register = registration_on(settings)
     frames, raws, registration = {}, [], rs.registration_frame([])
-    if use_bgpdb or ripe == "never":
-        step("Looking up BGP routing of the hosting IPs (BGPDB)...")
+    asked_bgpdb = use_bgpdb or ripe == "never"
+    beside = None   # (future, its own StatusLog): RIPEstat running next to BGPDB
+    if asked_bgpdb and (ripe == "always" or register):
+        side_log = StatusLog()
+        work = (lambda: collect_ripestat(domains, ip_targets, pdns, enrichment, side_log, max_ips, context,
+                                         cidr_targets=cidr_targets, registration=register)) if ripe == "always" else \
+            (lambda: collect_registration_only(domains, ip_targets, pdns, enrichment, side_log, max_ips,
+                                               cidr_targets=cidr_targets))
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ripestat")
+        beside = executor.submit(contextvars.copy_context().run, work), side_log
+        executor.shutdown(wait=False)
+    if asked_bgpdb:
+        step("Looking up BGP routing of the hosting IPs (BGPDB" + (", RIPEstat alongside" if beside else "") + ")...")
         *tables, raw = collect_bgp(domains, ip_targets, pdns, enrichment, log, max_ips, context, cidr_targets=cidr_targets)
         frames["BGPDB"] = tables
         raws.append(raw)
+    if beside:
+        future, side_log = beside
+        step("Waiting for RIPEstat...")
+        answer = _wait(future)
+        log.rows.extend(side_log.rows)
+        if ripe == "always":
+            *tables, raw, registration = answer
+            frames["RIPEstat"] = tables
+        else:
+            raw, registration = answer
+        raws.append(raw)
     bgpdb_answered = "BGPDB" in frames and not frames["BGPDB"][0].empty
-    if ripe == "always" or (ripe == "fallback" and not bgpdb_answered):
+    if "RIPEstat" not in frames and (ripe == "always" or (ripe == "fallback" and not bgpdb_answered)):
         step("Looking up BGP routing of the hosting IPs (RIPEstat)...")
-        *tables, raw, registration = collect_ripestat(domains, ip_targets, pdns, enrichment, log, max_ips, context,
-                                                      cidr_targets=cidr_targets, registration=register)
+        *tables, raw, reg = collect_ripestat(domains, ip_targets, pdns, enrichment, log, max_ips, context,
+                                             cidr_targets=cidr_targets, registration=register and not beside)
         frames["RIPEstat"] = tables
         raws.append(raw)
-    elif register:
+        registration = registration if beside else reg
+    elif register and not beside:
         step("Looking up the registration of the hosting IPs (RIPEstat)...")
         raw, registration = collect_registration_only(domains, ip_targets, pdns, enrichment, log, max_ips,
                                                       cidr_targets=cidr_targets)
@@ -287,3 +314,13 @@ def collect_routing(domains, ip_targets, pdns, enrichment, log, max_ips, context
                bgp_raw=pd.concat(raws, ignore_index=True) if raws else pd.DataFrame(columns=bgp.RAW_COLUMNS),
                bgp_registration=registration)
     return out
+
+
+def _wait(future):
+    """The background stage's answer; meanwhile this (the drawing) thread keeps the collection progress moving."""
+    tracker = progress.current()
+    while not future.done():
+        wait([future], timeout=progress.TICK_SECONDS)
+        if tracker is not None:
+            tracker.tick()
+    return future.result()

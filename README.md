@@ -208,6 +208,7 @@ core/
                                indicators by domain, every alert with its evidence, open next steps)
   hunt_combine.py              Combined hunts: what hunts share, links between their runs, where a joined hunt attaches
   hunt_tree.py                 Hunts: which run a run was started from, the trail to any run, a hunt's runs
+  run_jobs.py                  Background runs: the collecting thread, Stop, the finished run kept until a page opens it
   run_views.py                 Runs page and All investigations data: change since the previous run, risk trend, shared artifacts, links
   ja4x.py                      JA4X: known C2 / device fingerprints, layout notes, rarity, per-run summary, values worth a
                                look, fingerprint card (the three parts, default names of a tool)
@@ -222,6 +223,7 @@ core/
   lookup_queries.py            A run's lookups rebuilt as queries and commands for the DomainTools, DNSDB, VPNDB and BGPDB tools
   rule_catalog.py              Detection reference: per-rule trigger, rationale, severity and confidence levels
   alert_grouping.py            Merging repeated alerts; grouping by finding, cluster, domain, ATT&CK technique; related events
+  alert_path.py                The infrastructure behind one alert: its addresses, prefix, usual and other origins, VPNDB
   anonymizers.py               VPNDB verdicts of the run's hosting IPs: which IPs are checked, one row per IP, shared exits,
                                Iris cross-check, exit history overlap, neighbouring /24s, hosting ASNs, exit neighbours
   ripestat.py                  RIPEstat answers in BGPDB's shape, and each IP's registration row
@@ -289,7 +291,8 @@ integrations/
   risk.py                      DomainTools risk scores from the Iris Investigate records
   account.py                   Account Information (SDK): products, limits and usage, kept for an hour and shared
   enrichment.py                Iris Investigate (SDK, batched), pivot searches, IrisQL searches (JSON POST) and web tracker extraction
-  progress.py                  Live progress of a collection: one row per planned lookup, drawn by the collecting thread
+  progress.py                  Live progress of a collection: one row per planned lookup, drawn by the collecting thread;
+                               Stop ends it after the lookup type in progress
 
 views/                         One module per page + sidebar, alert tools, certificate-input preview, data export, shared helpers:
   navigation.py                Top menu (page groups, Analyst mode), links and filtered jumps between pages
@@ -301,6 +304,7 @@ views/                         One module per page + sidebar, alert tools, certi
                                alert and threshold filters
   home_view.py                 Start page (Targets box, Save offline copy, Clear and Analyze, use cases, the last run)
   collection_progress.py       Live progress of a collection and the Summary's Lookups of the last Analyze
+  run_panel.py                 Run bar: a background run's progress pinned on every page (Details, Stop), Run ready with Open
   analyze_selection.py         IrisQL / CertsQL step 2: analyze the ticked domains, IPs or both with a use case
   certsql_view.py              CertsQL page: Certificate Search query, pick certificates / domains / IPs, analyze them
   dnsdb_view.py                DNSDB page: build a DNSDB search, show it as curl / dnsdbq / dnsdbflex / Scout link, analyze the results
@@ -309,15 +313,19 @@ views/                         One module per page + sidebar, alert tools, certi
   query_layout.py              IrisQL / CertsQL layout: query left, code tabs and Last search card right, Breakdown tiles
   assets/                      query_editor.js / .css and the bundled CodeMirror 5
   address_targets_view.py      Summary → IP and range targets: one row per address or range, its names and Iris domains, Analyze
-  summary_view.py              Summary: KPIs, domains, analysis details, linked domains, hunt pointer, top alerts, run statistics, what's new
+  summary_view.py              Summary in groups: Overview (summary bar, tiles, VPNDB, BGP, domains), Alerts, Infrastructure,
+                               Hunt, Activity, This run
+  ui.py                        The shared look of result pages: summary bar, stat tiles, status pills, fact cards, section headings
   hunt_actions.py              Hunt buttons shared by pages: analyze a value as a new linked run, find a value's domains in Iris
   idn_display.py               "Show international domains in Unicode": decodes xn-- names where tables, text and charts are drawn
   ip_profile_view.py           IP profile: one IP or CIDR range (hosting, BGP, VPNDB, domains, certificates, alerts; range view; on-demand lookups)
   profile_view.py              Domain profile: one domain on one screen (DomainTools risk score components, Iris, VPNDB and BGP routing cards), with an action row
                                (sightings, IrisQL, CertsQL, copy)
   cert_profile_view.py         Certificate profile: one certificate field by field (summary, flags and anomalies, anatomy with shape, related, where seen)
-  risk_view.py                 Alerts page: KPI banner, threat engine status, alert list and DomainTools risk scores
-  alert_tools.py               Alerts tools: heatmap (click to filter), MITRE ATT&CK view, filters, suppressions, run diff, export tools
+  risk_view.py                 Alerts page: KPI banner, threat engine status, alerts grouped (each with its evidence, indicators,
+                               infrastructure path, raw IOCs and verdict), triage or table layout, DomainTools risk scores
+  triage_console.py            Alerts → Triage layout: narrow detection queue and wide inspector (why, ATT&CK, infrastructure path, verdict)
+  alert_tools.py               Alerts tools: heatmap (click to filter), MITRE ATT&CK view, filters and search, suppressions, run diff, export tools
   indicator_view.py            One indicator in focus (dialog): what the run knows about it, its alerts, sightings, next steps
   infra_view.py                DNS & Hosting: Timeline, Subdomains & IPs, and Web & TXT tabs
   campaign_view.py             DNS & Hosting → Campaign & hosting (timelines, graph, clusters, hosting map, hopping)
@@ -363,7 +371,7 @@ views/                         One module per page + sidebar, alert tools, certi
   export_view.py               Export & report: analysis report (report type, section picker, All / None, limits), confirmed indicators, detections, IOCs, STIX, reports, tables and raw records
   docs_view.py                 In-app documentation (Settings → Documentation, /docs)
   common.py                    Shared rendering helpers: Plotly charts, selected rows, raw tables
-visualizations/sankey.py       Hostname ➔ Cert ➔ IP Sankey with step navigation
+visualizations/sankey.py       Hostname ➔ Cert ➔ IP Sankey with step navigation (the 20 certificates seen most by default)
 visualizations/network_graph.py Infrastructure graph (numpy force-directed layout)
 scripts/generate_docs_tables.py Regenerates the User Guide and Reference tables from the code
 tests/                         pytest suite (pure functions, parsers, threat rules, reference tables, docs)

@@ -14,6 +14,11 @@ from dataclasses import dataclass, field
 from integrations.cache import FROM_CACHE
 
 WAITING, RUNNING, DONE, SKIPPED = "waiting", "running", "done", "skipped"
+
+
+class Stopped(BaseException):
+    """Raised at the next lookup type once Stop was asked for (a BaseException: the collector's per-stage
+    `except Exception` must not swallow it)."""
 TICK_SECONDS = 0.3   # how often the waiting thread redraws while lookups run
 CLOCK_SECONDS = 1.0  # how often running rows are redrawn for their elapsed time alone
 
@@ -56,11 +61,14 @@ class CollectionProgress:
         self._lock = threading.Lock()
         self._changed = True
         self._last = 0.0
+        self.stop_asked = threading.Event()   # Stop: the next lookup type raises Stopped instead of starting
 
     def _row(self, key):
         return self.rows.get(key)
 
     def start(self, key, total, note=""):
+        if self.stop_asked.is_set():
+            raise Stopped()
         row = self._row(key)
         if row is None:
             return

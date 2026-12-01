@@ -68,7 +68,8 @@ class Breaker:
 def _session():
     session = getattr(_thread_local, "session", None)
     if session is None:
-        retry = Retry(total=2, connect=0, backoff_factor=1.0, status_forcelist=(429, 500, 502, 503, 504),
+        # a call that ran into the read timeout is not sent again: it would only wait READ_TIMEOUT once more
+        retry = Retry(total=2, connect=0, read=0, backoff_factor=1.0, status_forcelist=(429, 500, 502, 503, 504),
                       allowed_methods=frozenset({"GET"}), raise_on_status=False)
         session = requests.Session()
         session.mount("https://", HTTPAdapter(max_retries=retry))

@@ -15,6 +15,7 @@ their exact DIF differs.
 It measures infrastructure similarity, not attribution: bulletproof hosting or a shared phishing kit can make
 unrelated operators look alike.
 """
+import functools
 import hashlib
 import ipaddress
 import math
@@ -104,6 +105,7 @@ def dif_parts(fingerprint):
     return flux, server, match.group("val") or "", match.group("iss"), match.group("key"), apps
 
 
+@functools.lru_cache(maxsize=65536)
 def _net24(ip):
     try:
         address = ipaddress.ip_address(ip)
@@ -531,12 +533,24 @@ def artifact_tokens(kinds):
     return {t for t in tokens if t[1]}
 
 
-def _hash(seed, token):
-    return int.from_bytes(hashlib.blake2b(f"{seed}|{token[0]}|{token[1]}".encode(), digest_size=8).digest(), "big")
+def _hash(token):
+    return int.from_bytes(hashlib.blake2b(f"{token[0]}|{token[1]}".encode(), digest_size=8).digest(), "big")
+
+
+# The 64 permutations: h_i(x) = (a_i * x + b_i) mod 2^64, top 32 bits (multiply-shift hashing; a_i odd), so each
+# token is hashed once and the permutations run as one numpy operation
+_PERM = np.random.default_rng(20261201).integers(1, 2 ** 63, size=(2, PERMUTATIONS, 1), dtype=np.uint64)
+_PERM_A, _PERM_B = _PERM[0] | np.uint64(1), _PERM[1]
 
 
 def minhash(tokens):
-    return tuple(min(_hash(seed, t) for t in tokens) for seed in range(PERMUTATIONS)) if tokens else ()
+    """The MinHash signature of a token set: the smallest value of each of the PERMUTATIONS hash permutations."""
+    if not tokens:
+        return ()
+    base = np.fromiter((_hash(t) for t in tokens), dtype=np.uint64, count=len(tokens))
+    with np.errstate(over="ignore"):
+        values = (_PERM_A * base + _PERM_B) >> np.uint64(32)
+    return tuple(values.min(axis=1).tolist())
 
 
 def _bands(signature):

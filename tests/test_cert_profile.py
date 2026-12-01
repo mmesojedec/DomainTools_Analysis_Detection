@@ -169,3 +169,44 @@ def test_anatomy_reads_the_certificate_apis_structured_extensions():
     assert "1 CT log(s) signed it" in render_value("Signed Certificate Timestamps", api)
     assert "expected" in render_value("Has Embedded SCTs", api)
     assert "CA: yes" in render_value("Basic Constraints", {"Basic Constraints": "{'critical': True, 'is_ca': True}"})
+
+
+def test_show_filter_expired_and_valid_now():
+    import pandas as pd
+
+    from views.cert_profile_view import show_filter
+    certs = pd.DataFrame({"Status": ["Valid", "Expired", "Expired", "Not valid yet"],
+                          "Served": [True, False, True, False], "Role": ["Apex", "Apex", "Subdomain", "Apex"]})
+    assert list(show_filter(certs, ["Expired"]).index) == [1, 2]
+    assert list(show_filter(certs, ["Valid now", "Expired"]).index) == [0, 1, 2]      # either one
+    assert list(show_filter(certs, ["Expired", "Domain itself"]).index) == [1]
+    assert list(show_filter(certs, ["Expired", "Served now"]).index) == [2]
+    assert list(show_filter(certs, []).index) == [0, 1, 2, 3]
+
+
+def test_connections_say_how_the_certificate_ties_to_the_analyzed_domain():
+    from types import SimpleNamespace
+    digest = "a" * 64
+    ssl = pd.DataFrame([_cert(), _cert(Source="Iris Investigate API"),
+                        _cert(Domain="ex.org", Source="Domain History", Timestamp="2026-10-01T10:00:00Z")])
+    hosts = pd.DataFrame({"Domain": ["ex.com"], "Hostname": ["www.ex.com"], "IP": ["1.2.3.4"], "Cert_SHA256": [digest],
+                          "Source": ["Cert API (Hostname Events)"], "Timestamp": ["2026-11-10T05:00:00"],
+                          "First Seen": [None], "Last Seen": [None]})
+    alerts = pd.DataFrame([{"Domain": "ex.com", "Threat Type": "Fresh certificate", "Severity": "Low",
+                            "Threat Logic": f"cert {digest[:16]}"}])
+    ds = SimpleNamespace(ssl=ssl, cert_hostnames=hosts, window=SimpleNamespace(start=pd.Timestamp("2026-11-01")))
+    links = cp.connections(ds, digest, alerts)
+    assert links.iloc[0][["From", "Relation", "Via", "When"]].tolist() == \
+        ["ex.com", "Served on its website", "names ex.com itself", "Now"]
+    by = links.set_index("Relation")
+    assert by.loc["Served on a host", ["Via", "When"]].tolist() == ["www.ex.com (1.2.3.4)", "In window"]
+    assert by.loc["Found by certificate search", "Source"] == "Certificate API"
+    assert by.loc["In its Domain History", ["From", "Via", "When"]].tolist() == \
+        ["ex.org", "names neither it nor a name under it", "Past"]
+    assert by.loc["Cited by an alert", "Via"] == "Fresh certificate"
+    assert cp.connection_summary(links) == ("Served on ex.com's website now (Iris Investigate) (and 1 more domain(s)); "
+                                            "it names ex.com itself. 1 alert(s) cite it.")
+    assert cp.connection_summary(links[links["Relation"] == "Served on a host"]).startswith(
+        "Seen served on www.ex.com (1.2.3.4), a host of ex.com, on 2026-11-10.")
+    assert cp.coverage({"SAN DNS": ["*.ex.com"]}, "ex.com") == "covers *.ex.com"
+    assert cp.connections(SimpleNamespace(ssl=pd.DataFrame(), cert_hostnames=None), digest).empty

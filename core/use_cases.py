@@ -367,14 +367,17 @@ def query_plan(settings):
         use_bgpdb, when = routing_plan()
         ripe, register = when != "never", registration_on()
         if ripe or register:
-            rows.append({"Key": "ripestat", "Source": "RIPEstat",
-                         "Lookup": (("Only if BGPDB gives no routing: " if when == "fallback" else "")
-                                    + "BGP routing of the IPs the domains use from RIPE RIS (public; the addresses are "
-                                    "sent to RIPE NCC): announced prefixes and origins years back, RPKI / IRR, RIR, the "
-                                    "AS paths RIS sees and the origin and upstream networks"
-                                    + ("; prefixes announced inside the run's prefixes" if context else "")
-                                    + ("; " if register else "") if ripe else "")
-                                   + ("registry network object and abuse contact of each IP" if register else ""),
+            routing = ("BGP routing of the IPs the domains use from RIPE RIS (public; the addresses are sent to RIPE "
+                       "NCC): announced prefixes and origins years back, RPKI / IRR, RIR, the AS paths RIS sees and the "
+                       "origin and upstream networks" + ("; prefixes announced inside the run's prefixes" if context
+                                                         else "")) if ripe else ""
+            registry = "registry network object and abuse contact of each IP" if register else ""
+            if when == "fallback":   # the registration runs alongside BGPDB; the routing only when BGPDB gave none
+                lookup = "; ".join(p for p in (registry[:1].upper() + registry[1:],
+                                               "only if BGPDB gives no routing: " + routing) if p.strip(": "))
+            else:
+                lookup = "; ".join(p for p in (routing, registry) if p)
+            rows.append({"Key": "ripestat", "Source": "RIPEstat", "Lookup": lookup,
                          "Limit": f"{min(int(s['opt_bgpdb_max_ips']), RIPESTAT_MAX_IPS)} IPs per run"
                                   + (f", {RIPESTAT_ROUTE_MAX} prefixes, {RIPESTAT_ASN_MAX} networks" if ripe else "")})
     if s["opt_bgpdb"] and (use_bgpdb or when == "never"):
