@@ -264,7 +264,9 @@ def _render_actions(domain):
     from views.certsql_view import QUERY_KEY as CERTSQL_KEY  # the query pages import this page's helpers
     from views.irisql_view import QUERY_KEY as IRISQL_KEY
     from views.recent_view import open_sightings
+    from views.threat_profile_view import open_button as open_threat
     with st.container(horizontal=True, vertical_alignment="center"):
+        open_threat(domain, key="profile_threat")
         if st.button("Where else seen", key="profile_seen", icon=":material/visibility:", type="tertiary",
                      help="Runs → Indicator Sightings for this domain (local files, no API query)"):
             open_sightings(domain)

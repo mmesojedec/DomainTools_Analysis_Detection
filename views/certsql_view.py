@@ -10,6 +10,7 @@ import plotly.express as px
 import streamlit as st
 
 from config import CERTSQL_DEFAULT_RESULTS, CERTSQL_MAX_RESULTS, CERTSQL_PAGE_SIZE, SEED_DEFAULT_TARGETS, SEED_MAX_TARGETS
+from core import cert_records as cr
 from core.certsql import (
     CERTIFICATE_COLUMNS,
     CURL_FORMATS,
@@ -72,11 +73,52 @@ def _load_example():
         set_query(QUERY_KEY, f"{HEADER}\n{examples()[name]}")
 
 
+SERVED_LOOKUP_MAX = 10   # certificates whose serving hosts one click looks up (one Certificate Events request each)
+
+
+def _served_by_hash():
+    from views.cert_profile_view import SERVED_KEY
+    return {h: e["events"] for h, e in (st.session_state.get(SERVED_KEY) or {}).items()}
+
+
+def _with_served_ips(ips, hashes):
+    """The IP table plus the public IPs seen serving the used certificates (looked up with *Find the IPs serving
+    them*): Via "Served", for certificates that name no IP, e.g. a C2's self-signed one."""
+    served = cr.served_ips(_served_by_hash(), hashes)
+    rows = [{"Analyze": False, "Target": ip, "Via": "Served (certificate events)", "Hostnames": 0,
+             "Certificates": len(digests), "Example Certificate": digests[0]}
+            for ip, digests in served.items() if ip not in set(ips["Target"] if not ips.empty else [])]
+    return pd.concat([ips, pd.DataFrame(rows, columns=ips.columns)], ignore_index=True) if rows else ips
+
+
 def _derive(state, preselect):
     """Domain / IP / hostname tables from the certificates ticked *Use*."""
-    state["domains"], state["ips"], state["hosts"] = target_frames(used_hits(state["result"].data, state["certs"]),
-                                                                    preselect)
+    used = used_hits(state["result"].data, state["certs"])
+    state["domains"], state["ips"], state["hosts"] = target_frames(used, preselect)
+    state["ips"] = _with_served_ips(state["ips"], {h.get("sha256") for h in used})
     state["version"] = state.get("version", 0) + 1
+
+
+def _find_served(state, digests):
+    """Button callback: looks up the hosts serving `digests` and adds their IPs to the IPs tab."""
+    from views.cert_profile_view import look_up_served
+    state["served_errors"] = look_up_served(digests)
+    _derive(state, state["preselect"])
+
+
+def _served_button(state, certs, key):
+    """*Find the IPs serving them*: the used certificates whose serving hosts are not looked up yet, up to
+    SERVED_LOOKUP_MAX (one request each)."""
+    looked = set(_served_by_hash())
+    todo = [h for h in certs.loc[certs["Use"].astype(bool), "SHA-256"] if h and h not in looked][:SERVED_LOOKUP_MAX]
+    st.button(f"Find the IPs serving them ({len(todo)} API call{'s' if len(todo) != 1 else ''})" if todo
+              else "Serving hosts looked up", key=key, disabled=not todo, on_click=_find_served, args=(state, todo),
+              icon=":material/dns:", help=f"Looks up the hosts seen serving the used certificates (Certificate Events "
+                                          f"API, one request per certificate, at most {SERVED_LOOKUP_MAX} per click) and "
+                                          "adds their public IPs to the IPs tab, to analyze; the Certificate profile "
+                                          "shows them under Where seen.")
+    for error in state.pop("served_errors", None) or []:
+        st.error(error, icon=":material/error:")
 
 
 def _search(query, max_results, sort, preselect):
@@ -289,10 +331,18 @@ def _render_results(state):
     fields = [f for f in st.session_state.get(FIELDS_KEY) or [] if f in SELECT_FIELDS]
     certs, domains, ips, hosts = _with_fields(state, fields)
     _render_fingerprints(result.data)
+    if domains.empty and ips.empty:
+        with st.container(border=True):
+            st.markdown("**These certificates name no domain or IP address**",
+                        help="A C2 server's self-signed certificate often names only its tool (AsyncRAT Server), so "
+                             "there is nothing to analyze from its names.")
+            st.caption("Open one in the **Certificate profile** (Certificates tab) to see every field, its flags and "
+                       "related certificates, or find the IP addresses seen serving them and analyze those.")
+            _served_button(state, certs, "certsql_served_empty")
     used = int(certs["Use"].sum())
     # Fixed tab names: the open tab is remembered by its name, so a count in it (which changes as certificates are
     # ticked) would open the first tab after every tick. The counts are in each tab instead.
-    tabs = st.tabs(["Domains", "IPs", "Hostnames", "Certificates", "Breakdown", "Raw JSON"],
+    tabs = st.tabs(["Domains", "IPs", "Hostnames", "Certificates", "Breakdown", "Collection", "Raw JSON"],
                    key="certsql_tabs", on_change="rerun")
     target_help = {
         "Via": st.column_config.Column("Via", help="SAN DNS / SAN IP: named in a certificate's Subject Alternative "
@@ -304,7 +354,9 @@ def _render_results(state):
                    "Shared CDN names (Cloudflare SNI, Akamai, …) are left out.")
         domains = _editor(state, "domains", domains, target_help)
     with tabs[1]:
-        st.caption(f"**{len(ips):,} IP(s).** Public IPs in the used certificates' SANs.")
+        st.caption(f"**{len(ips):,} IP(s).** Public IPs in the used certificates' SANs, and the ones seen serving "
+                   "them once looked up (Via: Served).")
+        _served_button(state, certs, "certsql_served_ips")
         ips = _editor(state, "ips", ips, target_help)
     with tabs[2]:
         st.caption(f"**{len(hosts):,} hostname(s).** Every hostname (wildcards included) in the used certificates, with "
@@ -317,6 +369,12 @@ def _render_results(state):
     with tabs[4]:
         _breakdown(certs, domains, used_hits(result.data, state["certs"]), fields)
     with tabs[5]:
+        from views.cert_collection import render as render_collection
+        st.caption("Every fetched certificate in the Certificates page's views: overview, validity and keys, JA4X and "
+                   "C2, self-signed, issuers and policies, key reuse, families and anomalies, shared certificates, "
+                   "field breakdown. No run needed.")
+        render_collection(cr.frame(result.data), "certsql_collection")
+    with tabs[6]:
         st.download_button("Download the certificates (JSON)", json.dumps(result.data, indent=1, default=str),
                            file_name="certsql_results.json", mime="application/json", icon=":material/download:")
         st.json(result.data[:20], expanded=False)
@@ -367,6 +425,25 @@ def _render_certificates(state, certs):
         state["certs"] = edited[CERTIFICATE_COLUMNS]   # the picked fields are added again when drawn
         _derive(state, state["preselect"])
         st.rerun()
+    _open_in_profile(certs)
+
+
+def _open_in_profile(certs):
+    """Any fetched certificate opens in the Certificate profile, with or without a domain, IP or run."""
+    from views import navigation
+    from views.cert_profile_view import CERTSQL, SELECTED_KEY, SOURCE_KEY
+    if certs.empty:
+        return
+    labels = {row["SHA-256"]: f"{row['Common Name'] or '(no common name)'} · {row['Issuer'] or '?'} · "
+                              f"{row['Not Before']} · {row['SHA-256'][:12]}" for row in certs.to_dict("records")}
+    c_pick, c_go = st.columns([3, 1], vertical_alignment="bottom")
+    digest = c_pick.selectbox("Look at one certificate", list(labels), format_func=labels.get,
+                              key="certsql_profile_pick")
+    navigation.jump_button("cert_profile", "Open in Certificate profile", state={SELECTED_KEY: digest,
+                                                                                  SOURCE_KEY: CERTSQL},
+                           button_key="certsql_profile_open", container=c_go, icon=":material/badge:",
+                           type="primary", width="stretch",
+                           help="Every field, its flags, connections and related certificates; no run needed")
 
 
 def _editor(state, table, frame, column_config):

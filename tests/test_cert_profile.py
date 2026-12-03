@@ -46,7 +46,11 @@ def test_a_clean_certificate_has_no_flags_and_a_bad_one_has_them_all():
     assert found.iloc[0]["Severity"] in ("Critical", "High")          # most severe first
     long_trusted = cp.flags(_cert(**{"Not Before": NOW - pd.Timedelta(days=10),
                                      "Not After": NOW + pd.Timedelta(days=500)}), now=NOW)
-    assert "longer than the 398-day limit" in " ".join(long_trusted["Finding"])
+    assert "longer than the 200-day limit for publicly trusted certificates issued from 2026-03-15" in \
+        " ".join(long_trusted["Finding"])
+    older = cp.flags(_cert(**{"Not Before": pd.Timestamp("2025-06-01"), "Not After": pd.Timestamp("2026-06-01")}),
+                     now=NOW)   # 365 days, issued under the 398-day rule: fine then
+    assert "Duration" not in set(older["Field"])
     no_scts = cp.flags(_cert(**{"Has Embedded SCTs": False}), now=NOW)
     assert list(no_scts["Field"]) == ["Has Embedded SCTs"]
 
@@ -151,7 +155,7 @@ def test_anatomy_draws_every_section_flags_under_their_fields_and_filters():
     assert render_value("JA4X", cert) == ('<span class="mono hex">' + "<i>_</i>".join(
         ["<span>aaaa</span>" * 3, "<span>bbbb</span>" * 3, "<span>cccc</span>" * 3]) + "</span>")
     assert render_value("Hash", cert).count("<span>") == 16                         # 64 hex in groups of four
-    assert "398-day limit" in anatomy_html(_cert(**{"Not After": NOW + pd.Timedelta(days=600)}), now=NOW)
+    assert "200-day limit" in anatomy_html(_cert(**{"Not After": NOW + pd.Timedelta(days=600)}), now=NOW)
 
 
 def test_anatomy_reads_the_certificate_apis_structured_extensions():
@@ -245,3 +249,17 @@ def test_connections_say_how_the_certificate_ties_to_the_analyzed_domain():
         "Seen served on www.ex.com (1.2.3.4), a host of ex.com, on 2026-11-10.")
     assert cp.coverage({"SAN DNS": ["*.ex.com"]}, "ex.com") == "covers *.ex.com"
     assert cp.connections(SimpleNamespace(ssl=pd.DataFrame(), cert_hostnames=None), digest).empty
+
+
+def test_filter_caption_and_fingerprint_say_what_and_why():
+    from core.cert_anatomy import _fingerprint
+    from views.cert_profile_view import filter_caption
+    assert filter_caption(12, 12, []) == "Showing all 12 certificates."
+    assert filter_caption(3, 12, ["Valid now", "Served now", "Apex", "Wildcard"]) == \
+        "Showing 3 of 12 certificates: valid now · served now · Apex or Wildcard"
+    html = _fingerprint({"JA4X": "x", "Is Self Signed": True},
+                        {"JA4X": [("Critical", "JA4X matches Cobalt Strike")], "Is Self Signed": [("High", "Self-signed")]})
+    assert "<b>Critical</b>" in html and "JA4X matches Cobalt Strike" in html and "known attack tool" in html
+    listing = html[html.index('<ul class="why">'):]
+    assert listing.index("Cobalt Strike") < listing.index("High")              # worst first
+    assert "No field is flagged" in _fingerprint({}, {})

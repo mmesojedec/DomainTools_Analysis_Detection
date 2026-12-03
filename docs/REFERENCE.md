@@ -375,6 +375,14 @@ Cloudflare: 22 ranges; Fastly: 19 ranges; Amazon CloudFront: 216 ranges; Akamai:
 
 `2166164053c1_2166164053c1_30d204a01551` → Cobalt Strike (default certificate), `000000000000_4f24da86fad6_bf0f0589fc03` → Sliver / Havoc C2, `000000000000_7c32fa18c13e_bf0f0589fc03` → Sliver / Havoc C2, `2bab15409345_2bab15409345_75f1b0fafedd` → Metasploit, `2bab15409345_af684594efb4_000000000000` → Qakbot, `2bab15409345_af684594efb4_e3b0c44298fc` → Qakbot, `1a59268f55e5_1a59268f55e5_795797892f9c` → Pikabot, `7022c563de38_7022c563de38_0147df7a0c11` → AsyncRAT / QuasarRAT / BitRAT
 
+### Known C2 default certificate subjects
+
+`KNOWN_C2_SUBJECTS` in `core/intel_data.py`, 2 entries. Subject / issuer common names that C2 frameworks and malware put in their own default certificates (Hunt.io, "SSL threat hunting with anomaly flags", 2025): matched whole and case-insensitively against the common name and the issuer. PupyRAT's (subject unit CONTROL with a random 10-letter organization) is a pattern, in cert_utils. Editable; verify before acting.
+
+**Used by:** Known C2 Certificate Subject, the certificate flags (Certificate profile)
+
+`asyncrat server` → AsyncRAT (default certificate), `easport games` → Coyote banking trojan
+
 ### Dual-use tool JA4X fingerprints
 
 `DUAL_USE_JA4X` in `core/intel_data.py`, 1 entries. JA4X fingerprints of dual-use tools: legitimate software that attackers also run for tunnels and remote access. Editable; verify before acting.

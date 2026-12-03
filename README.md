@@ -49,6 +49,11 @@ Runs & Sightings, tick *Save offline copy*, or *Clear* the box. The sidebar hold
   claimed (Critical when its domain may be unregistered or it is on a takeover-prone service); stale records
   (certificate validation leftovers, missing own names) are listed apart. Internal IPs and bogons are flagged, and
   BGPDB adds each resolved address's origin, RPKI / IRR and visibility (BGP page → *Resolved addresses*).
+- **Puts any value in the centre** (*Threat profile*): type a domain, IP, prefix, ASN, certificate hash, JA4X, name
+  server, tracker code or registrar (on the page or in the search box of every data page) and see on one screen what
+  the run links to it within two steps as a graph, the alerts behind it grouped by theme, the linked values by kind and
+  the pages to open next; click a node to re-centre. The profiles, IP cards, BGP, JA4X and Alerts pages open it with a
+  *Threat profile* button. No lookup.
 - **Profiles certificates** (*Certificate profile*): one certificate field by field in one anatomy view (trust flow,
   field fingerprint, validity timeline, key strength, a card per X.509 section with the flags under their fields and
   OIDs named), its shape and how it compares with its issuer's other certificates, related certificates (same key,
@@ -101,7 +106,9 @@ Runs & Sightings, tick *Save offline copy*, or *Clear* the box. The sidebar hold
 - **Searches DNSDB directly**: a domain, `*.domain`, an IP, a CIDR, an address range, a regex or a glob on the
   **DNSDB** page; Auto picks the lookup or Flexible Search, and the request is shown as curl, dnsdbq, dnsdbflex and a
   DNSDB Scout share link (with *Open in DNSDB Scout*) before anything is sent. Tick the domains and IPs in the records
-  and analyze them. Paste many values, one per line, for a curl, dnsdbq and dnsdbflex command and a Scout link for each.
+  and analyze them. Paste many values, one per line, for a curl, dnsdbq and dnsdbflex command and a Scout link for each
+  (dnsdbflex has no IP search, so IP lines are named as comments instead). Mistyped IPs (`5.5.5..5`) and invalid names
+  are flagged and left out; each line is labelled apex, subdomain, IPv4, range and so on.
 - **Ranks pivots** (*Hunt map → All pivots*): every IP, name server, email, registrant, certificate and tracker in Iris Investigate, by how many
   domains share it, so rare links to the same operator come first; one click finds their other domains in Iris.
 - **Triages subdomains** on shared platforms (pages.dev, workers.dev, free subdomain services) by phishing words,
@@ -177,6 +184,7 @@ Overview, Infrastructure, Hunt, Evidence, Data, Settings); see
 ```
 app.py                         Streamlit entry point: top navigation, sidebar, collection, filtering, page functions
 config.py                      Branding, paths, collection limits, threshold registry (ThresholdSpec)
+domaintools_logo_light.svg     The sidebar logo: DomainTools' logo with light lettering for the dark theme (domaintools_logo.svg is the original)
 docs/                          Workflows, Use Cases, Installation, Usage, User Guide and Reference
 
 core/
@@ -187,7 +195,7 @@ core/
   cert_inputs.py               Target input recognition, certificate-input CertsQL queries, derived targets
   irisql.py                    IrisQL page logic: field checks, examples, result tables, the curl command (JSON body)
   certsql.py                   CertsQL page logic: field catalog checks, examples, certificate / domain / IP tables
-  dnsdb_search.py              DNSDB page logic: input detection, request URL, curl / dnsdbq / dnsdbflex / Scout share link, record tables
+  dnsdb_search.py              DNSDB page logic: input detection and IP / name checks, request URL, curl / dnsdbq / dnsdbflex / Scout share link, record tables
   ip_profile.py                IP profile data: the run's addresses ranked, and per address its domains, certificates, routing, badges
   address_targets.py           IP and CIDR targets: what each source returned per address or range, the domains found on it
   query_breakdown.py           IrisQL / CertsQL Breakdown figures: tiles, risk bands, monthly counts, concentration, validity classes
@@ -217,9 +225,13 @@ core/
   query_watch.py               Watched IrisQL queries: a query saved with the domains it returned, so a check shows only new ones
   self_signed.py               Self-signed certificates rated Critical to Low, with the reasons and what to do
   cert_anatomy.py              Certificate anatomy: one certificate as a single HTML view (page and analysis report)
+  threat_profile.py            Threat profile: every link of the run in one table (DNS, history, certificates, Iris, BGP, VPNDB), query, two-step neighbourhood
   cert_profile.py              Certificate profile: fields grouped as in X.509, flags, related certificates, where seen, field breakdown
   cert_shape.py                Certificate shape: how a certificate was made (11 normalised traits), families, near shapes, CertsQL query
   cert_anomalies.py            Certificate anomalies across the run: issuer baseline, Certificate Transparency, bursts and templates
+  cert_records.py              Certificate Search hits as certificate rows without a run; the hosts serving a certificate (served now)
+  cert_graph.py                Certificate connections: issuer, key, JA4X, domains, serving IPs, linked certificates as a graph
+  san_clusters.py              Shared-certificate clusters: domains requested together on one certificate, bridges, leads
   lookup_queries.py            A run's lookups rebuilt as queries and commands for the DomainTools, DNSDB, VPNDB and BGPDB tools
   rule_catalog.py              Detection reference: per-rule trigger, rationale, severity and confidence levels
   alert_grouping.py            Merging repeated alerts; grouping by finding, cluster, domain, ATT&CK technique; related events
@@ -321,7 +333,9 @@ views/                         One module per page + sidebar, alert tools, certi
   ip_profile_view.py           IP profile: one IP or CIDR range (hosting, BGP, VPNDB, domains, certificates, alerts; range view; on-demand lookups)
   profile_view.py              Domain profile: one domain on one screen (DomainTools risk score components, Iris, VPNDB and BGP routing cards), with an action row
                                (sightings, IrisQL, CertsQL, copy)
-  cert_profile_view.py         Certificate profile: one certificate field by field (summary, flags and anomalies, anatomy with shape, related, where seen)
+  threat_profile_view.py       Threat profile: one value on one screen (verdict, graph, themes, next moves, linked values); search box and buttons
+  cert_profile_view.py         Certificate profile: one certificate field by field, from the run, a CertsQL search or a SHA-256 lookup (summary, served now, anatomy, infrastructure, related, where seen)
+  cert_collection.py           The Certificates page's views for any set of certificates (CertsQL Collection tab; the Certificate Demo)
   risk_view.py                 Alerts page: KPI banner, threat engine status, alerts grouped (each with its evidence, indicators,
                                infrastructure path, raw IOCs and verdict), triage or table layout, DomainTools risk scores
   triage_console.py            Alerts → Triage layout: narrow detection queue and wide inspector (why, ATT&CK, infrastructure path, verdict)
@@ -331,7 +345,7 @@ views/                         One module per page + sidebar, alert tools, certi
   campaign_view.py             DNS & Hosting → Campaign & hosting (timelines, graph, clusters, hosting map, hopping)
   cname_view.py                CNAME Chains page: chains, chases, cross-domain links, reverse CNAME
   resolver_view.py             DNS resolution page: Resolve (DNSDB), BGPDB routing of resolved addresses, dangling records, resolution tree, graph, origin networks
-  ssl_view.py                  Certificates page (8 tabs: Overview, Self-Signed, Validity & keys, JA4X & C2, Issuers & policies, CT logs, Families & anomalies, Field breakdown)
+  ssl_view.py                  Certificates page (9 tabs: Overview, Self-Signed, Validity & keys, JA4X & C2, Issuers & policies, CT logs, Families & anomalies, Shared certificates, Field breakdown)
   pivot_view.py                Hunt map → All pivots: shared values ranked by rarity, Find in Iris
   hostname_view.py             Hostname Inventory page: every hostname with lifecycle flags and its certificates
   triage_view.py               Subdomain Triage page: subdomains ranked by phishing, brand and lifecycle signals

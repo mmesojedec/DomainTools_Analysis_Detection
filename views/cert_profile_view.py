@@ -1,17 +1,25 @@
 """
-Certificate profile page (Overview): one certificate of the run, field by field (core.cert_profile): the flags and
-anomalies against the run's other certificates (core.cert_anomalies), its anatomy (core.cert_anatomy: every field in
-one view, its shape and issuer baseline), the related certificates (shared key, JA4X, names, the same or a near shape:
-core.cert_shape), where it was seen and the alerts citing it.
+Certificate profile page (Overview): one certificate field by field (core.cert_profile): the flags and anomalies
+against the other certificates of its set (core.cert_anomalies), its anatomy (core.cert_anatomy: every field in one
+view, its shape and issuer baseline), its connections (core.cert_graph), the related certificates (shared key, JA4X,
+names, the same or a near shape: core.cert_shape), where it was seen and the alerts citing it.
+
+Certificates from: the loaded run, the CertsQL page's search (its certificates need no domain or IP: a C2's
+"AsyncRAT Server" certificate names none) or certificates looked up by SHA-256 here. The page works without a run for
+the last two. Served now: the hosts the Certificate Events API saw serving a certificate, looked up on demand (one
+request per certificate, cached) and kept for the session.
 """
 import pandas as pd
 import streamlit as st
 
 from core import cert_anomalies as ca
+from core import cert_graph, certsql
 from core import cert_profile as cp
+from core import cert_records as cr
 from core.cert_anatomy import anatomy_html
 from core.helpers import is_ip_address
 from core.intel_data import SEVERITY_ICONS
+from integrations.certificates import fetch_certsql
 from views import navigation, ui
 from views.query_editor import set_query
 
@@ -19,6 +27,11 @@ SELECTED_KEY = "cert_profile_hash"      # the certificate shown (a hash); other 
 DOMAIN_KEY = "cert_profile_domain"
 ORDER_KEY = "cert_profile_order"
 SHOW_KEY = "cert_profile_show"
+SOURCE_KEY = "cert_profile_source"      # which certificates the page lists: RUN, CERTSQL or LOOKUPS
+LOOKUPS_KEY = "cert_profile_lookups"    # certificate hits looked up by SHA-256 on this page, this session
+SERVED_KEY = "cert_profile_served"      # {sha256: {"events": [...], "at": ISO time}}: hosts seen serving it
+RUN, CERTSQL, LOOKUPS = "run", "certsql", "lookups"
+CERTSQL_STATE = "certsql_search"        # views.certsql_view.STATE_KEY (its search: the result's hits)
 ORDER_HELP = ("**Most relevant**: valid certificates first; among them the one for the domain itself (Apex), then a "
               "wildcard over it, then subdomain certificates; served on the website now first; then the newest. "
               "**Newest issued**: by Not Before. **Expiring soonest**: valid ones closest to expiry, then the most "
@@ -28,7 +41,6 @@ ORDER_HELP = ("**Most relevant**: valid certificates first; among them the one f
 # (Covers: a *.domain certificate that also names the domain is both Apex and Wildcard); either one within each group
 STATUS_PILLS = {"Valid now": "Valid", "Expired": "Expired"}
 ROLE_PILLS = {"Apex": "Apex", "Wildcard": "Wildcard", "Subdomain": "Subdomain"}
-SHOW_OPTIONS = [*STATUS_PILLS, "Served now", *ROLE_PILLS]
 
 
 def show_filter(certs, keep):
@@ -45,6 +57,34 @@ def show_filter(certs, keep):
         covered = certs["Covers"] if "Covers" in certs else certs["Role"].map(lambda r: [r])
         certs = certs[covered.map(lambda c: bool(roles & set(c or ())))]
     return certs
+
+def show_controls(served_help, reset):
+    """The certificate list's filters, one control per question: validity (one choice), served now (on / off) and how
+    it covers the domain (any of the picked ways). Returns the picks as show_filter's `keep` list."""
+    c_status, c_served, c_roles = st.columns([1.3, 0.9, 1.6], vertical_alignment="bottom")
+    if st.session_state.get(f"{SHOW_KEY}_status") not in ("Any", *STATUS_PILLS):   # the start value, set once in
+        st.session_state[f"{SHOW_KEY}_status"] = "Any"                            # state (no default: kept keys)
+    status = c_status.segmented_control("Validity", ["Any", *STATUS_PILLS], key=f"{SHOW_KEY}_status",
+                                        on_change=reset, help="Valid now: within its dates. Expired: past its Not "
+                                                              "After.")
+    served = c_served.toggle("Served now only", key=f"{SHOW_KEY}_served", on_change=reset, help=served_help)
+    roles = c_roles.pills("Covers the domain as (any of)", list(ROLE_PILLS), selection_mode="multi",
+                          key=f"{SHOW_KEY}_roles", on_change=reset,
+                          help="Apex: names the domain itself. Wildcard: names *.domain. Subdomain: names a host "
+                               "under the domain. A certificate can be several (Apex + Wildcard). Pick none to show "
+                               "every certificate; pick several to show a certificate that is any of them.")
+    return ([status] if status in STATUS_PILLS else []) + (["Served now"] if served else []) + list(roles or [])
+
+
+def filter_caption(shown, total, keep):
+    """'Showing 3 of 12 certificates: valid now · served now · Apex or Wildcard' (or all of them)."""
+    parts = [k.lower() for k in keep if k in STATUS_PILLS]
+    parts += ["served now"] if "Served now" in keep else []
+    roles = [k for k in keep if k in ROLE_PILLS]
+    parts += [" or ".join(roles)] if roles else []
+    return (f"Showing {shown:,} of {total:,} certificates: " + " · ".join(parts)) if parts else \
+        f"Showing all {total:,} certificates."
+
 
 def no_match_text(certs, keep):
     """Why the Show pills leave nothing: how many of the listed certificates each picked pill keeps on its own."""
@@ -69,11 +109,115 @@ def _severity(values):
     return [f"{SEVERITY_ICONS.get(v, '')} {v}".strip() for v in values]
 
 
+def certsql_hits():
+    """The CertsQL page's last search: its certificate hits (every one fetched), or []."""
+    state = st.session_state.get(CERTSQL_STATE) or {}
+    result = state.get("result")
+    return list(getattr(result, "data", None) or [])
+
+
+def served_events(digest):
+    """(events, looked up at) of a certificate's serving hosts, or (None, None) when not looked up."""
+    entry = (st.session_state.get(SERVED_KEY) or {}).get(digest)
+    return (entry["events"], entry["at"]) if entry else (None, None)
+
+
+def look_up_served(digests):
+    """Looks up the hosts serving each certificate (Certificate Events API, one cached request each); errors."""
+    from integrations.certificates import fetch_cert_events_sha256
+    store = st.session_state.setdefault(SERVED_KEY, {})
+    errors = []
+    for digest in digests:
+        result = fetch_cert_events_sha256(digest)
+        if result.error:
+            errors.append(f"{digest[:12]}…: {result.error}")
+            continue
+        store[digest] = {"events": list(result.data or []),
+                         "at": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%M:%SZ")}
+    return errors
+
+
+def sources(ds):
+    """{source: label} the page can list: the run, the CertsQL search, the certificates looked up here."""
+    out = {}
+    if ds is not None and not cp.certificates(ds.ssl).empty:
+        out[RUN] = f"This run · {len(cp.certificates(ds.ssl)):,} certificates"
+    if hits := certsql_hits():
+        out[CERTSQL] = f"CertsQL search · {len({h.get('sha256') for h in hits if h.get('sha256')}):,} certificates"
+    if lookups := st.session_state.get(LOOKUPS_KEY):
+        out[LOOKUPS] = f"Looked up by SHA-256 · {len(lookups):,} certificates"
+    return out
+
+
+def _new_source():
+    for key in (SELECTED_KEY, DOMAIN_KEY, *(f"{SHOW_KEY}_{p}" for p in ("status", "served", "roles"))):
+        st.session_state.pop(key, None)
+
+
+def _lookup(digest):
+    """Fetches one certificate by SHA-256 (one Certificates API request) into the Looked up source."""
+    digest = digest.strip().lower()
+    result = fetch_certsql(certsql.normalize(f'sha256 equals "{digest}"'), 1)
+    if result.error:
+        st.error(f"Certificate Search: {result.error}", icon=":material/error:")
+        return
+    if not result.data:
+        st.warning("No certificate with that SHA-256 in the Certificate API.", icon=":material/search_off:")
+        return
+    lookups = [h for h in st.session_state.get(LOOKUPS_KEY) or [] if h.get("sha256") != digest]
+    st.session_state[LOOKUPS_KEY] = [*result.data[:1], *lookups]
+    st.session_state[SOURCE_KEY], st.session_state[SELECTED_KEY] = LOOKUPS, digest
+
+
+def _lookup_box(expanded):
+    with st.expander("Look up a certificate by SHA-256", icon=":material/search:", expanded=expanded):
+        c_sha, c_go = st.columns([4, 1], vertical_alignment="bottom")
+        digest = c_sha.text_input("SHA-256", key="cert_profile_lookup_sha", placeholder="64 hex characters")
+        valid = len(digest.strip()) == 64 and all(ch in "0123456789abcdefABCDEF" for ch in digest.strip())
+        if c_go.button("Look up", disabled=not valid, width="stretch", key="cert_profile_lookup_go",
+                       help="Fetches the certificate from the Certificate API (one request) and lists it under "
+                            "*Looked up by SHA-256*; no run needed."):
+            _lookup(digest)
+
+
+def _certificates(source, ds):
+    """(certificates, run checks or None) of a source; Served is the hosts looked up here (else Iris' website)."""
+    if source == RUN:
+        certs = cp.certificates(ds.ssl)
+        run = ca.cached_run(certs, getattr(ds, "ctl", None))
+    else:
+        certs = cr.frame(certsql_hits() if source == CERTSQL else st.session_state.get(LOOKUPS_KEY) or [])
+        run = ca.cached_run(certs) if not certs.empty else None
+    if not certs.empty:
+        looked = st.session_state.get(SERVED_KEY) or {}
+        status = {h: cr.served_status(cr.served_frame(e["events"]), e["at"])["state"] for h, e in looked.items()}
+        old = certs["Served"].astype(bool) if "Served" in certs else pd.Series(False, index=certs.index)
+        certs = certs.assign(Served=[bool(o) or status.get(h) == "live" for h, o in zip(certs["Hash"], old)])
+    return certs, run
+
+
 def render_cert_profile(ds, alerts=None):
-    st.header("Certificate profile", help="One certificate of the run, field by field: what it is, who issued it, its "
-                                          "key and extensions, what stands out, and how it relates to the run's other "
-                                          "certificates.")
-    certs = cp.certificates(ds.ssl)
+    st.header("Certificate profile", help="One certificate field by field: what it is, who issued it, its key and "
+                                          "extensions, what stands out, and how it relates to the other certificates "
+                                          "of the run or search it comes from.")
+    options = sources(ds)
+    _lookup_box(expanded=not options)
+    options = sources(ds)
+    if not options:
+        st.info("No certificate to show yet. Analyze targets on the Start page, search on **CertsQL**, or look a "
+                "certificate up by SHA-256 above.", icon=":material/badge:")
+        return
+    if st.session_state.get(SOURCE_KEY) not in options:
+        wanted = st.session_state.get(SELECTED_KEY)
+        st.session_state[SOURCE_KEY] = next((s for s in options if s != RUN and wanted in {
+            h.get("sha256") for h in (certsql_hits() if s == CERTSQL else st.session_state.get(LOOKUPS_KEY) or [])}),
+            next(iter(options)))
+    source = st.selectbox("Certificates from", list(options), format_func=options.get, key=SOURCE_KEY,
+                          on_change=_new_source,
+                          help="This run: the certificates of the loaded analysis. CertsQL search: every certificate "
+                               "the CertsQL page fetched, with or without a domain or IP. Looked up by SHA-256: "
+                               "the certificates looked up above. Neither of the last two needs a run.")
+    certs, run = _certificates(source, ds)
     if certs.empty:
         st.info("No certificate in the analysis window. Certificates come from the Certificate API and Iris "
                 "Investigate (Settings → Collection options).")
@@ -88,16 +232,13 @@ def render_cert_profile(ds, alerts=None):
     order = c_order.selectbox("Order", cp.ORDERS, key=ORDER_KEY, on_change=_reset, help=ORDER_HELP)
     shown = certs if domain == "All domains" else certs[certs["Domains"].map(lambda v: domain in v)]
     shown = cp.cached_ranked(shown, None if domain == "All domains" else domain, order)
-    keep = st.pills("Show", SHOW_OPTIONS, selection_mode="multi", key=SHOW_KEY,
-                    on_change=_reset, help="Valid now: within its dates. Expired: past its Not After (with Valid now, "
-                                           "either one). Served now: on the domain's website today (Iris Investigate). "
-                                           "Apex: names the analyzed domain itself. Wildcard: names *.domain. "
-                                           "Subdomain: names a host under the domain (www.domain). A certificate can "
-                                           "be several, e.g. Apex + Wildcard; several of these pills show either one.")
+    keep = show_controls("On the domain's website today (Iris Investigate), or a host seen serving it in the "
+                         f"{cr.LIVE_DAYS} days before its serving hosts were looked up (Where seen).", _reset)
     filtered = show_filter(shown, keep)
     if filtered.empty:
         st.info(no_match_text(shown, keep), icon=":material/filter_alt_off:")
         return
+    st.caption(filter_caption(len(filtered), len(shown), keep))
     shown = filtered
     hashes = list(shown["Hash"])
     if st.session_state.get(SELECTED_KEY) not in hashes:      # opened from another page on another domain: show all
@@ -112,16 +253,22 @@ def render_cert_profile(ds, alerts=None):
                                "whether it is valid now and whether the website serves it now. Other pages open a "
                                "certificate here with *Open in Certificate profile*.")
     cert = shown[shown["Hash"] == digest].iloc[0].to_dict()
-    parts = ca.profile(cert, certs, ca.cached_run(certs, getattr(ds, "ctl", None)))
+    parts = ca.profile(cert, certs, run)
     related, found = parts["related"], parts["found"]
-    _render_summary(cert, found, related, cp.connections(ds, digest, alerts))
-    t_anatomy, t_related, t_seen = st.tabs(["Anatomy", "Related certificates", "Where seen"])
+    events, looked_at = served_events(digest)
+    served = cr.served_frame(events) if events is not None else None
+    _render_summary(cert, found, related, cp.connections(ds, digest, alerts) if source == RUN else None,
+                    served_status=cr.served_status(served, looked_at) if served is not None else None)
+    t_anatomy, t_infra, t_related, t_seen = st.tabs(["Anatomy", "Infrastructure", "Related certificates",
+                                                     "Where seen"])
     with t_anatomy:
         _render_anatomy(cert, found, parts)
+    with t_infra:
+        _render_infrastructure(cert, parts, served)
     with t_related:
         _render_related(related, parts)
     with t_seen:
-        _render_seen(ds, digest, alerts)
+        _render_seen(ds if source == RUN else None, digest, alerts if source == RUN else None, served)
 
 
 def cert_hero(cert, found, related):
@@ -164,11 +311,47 @@ def cert_tiles(cert, found):
                 note=f"{len(found)} flag(s)")]
 
 
-def _render_summary(cert, found, related, links=None):
+def served_now(status):
+    """The Served now banner (cert_records.served_status): served now, earlier or not, where and since when."""
+    looked = f"{status['collected']:%Y-%m-%d}"
+    if status["state"] == "none":
+        st.info(f"**Not served:** no host was seen presenting it in the year before {looked}: staged for later, or "
+                "retired.", icon=":material/sensors_off:")
+        return
+    latest = status["latest"]
+    where = f"`{latest['IP']}`" + (f" ({latest['Hostname']})" if latest.get("Hostname") else "")
+    days = status["days"]
+    ago = "the day its hosts were looked up" if days == 0 else f"{days} day{'s' if days != 1 else ''} before its " \
+                                                               "hosts were looked up"
+    if status["state"] == "live":
+        st.error(f"**Served now:** {where}, last seen {ago} ({looked}). This certificate is live on the internet.",
+                 icon=":material/sensors:")
+    else:
+        st.warning(f"**Served earlier:** {where}, last seen {ago}: not seen in the {cr.LIVE_DAYS} days before.",
+                   icon=":material/history:")
+    tiles = [("IP addresses", f"{len(status['ips']):,}", ", ".join(status["ips"][:20]) or None),
+             ("Host names", f"{len(status['hosts']):,}", ", ".join(status["hosts"][:20]) or None),
+             ("First seen", f"{status['first']:%Y-%m-%d}" if status["first"] is not None else "–", None),
+             ("Last seen", f"{status['last']:%Y-%m-%d}" if status["last"] is not None else "–", None)]
+    for column, (label, value, hint) in zip(st.columns(4), tiles):
+        column.metric(label, value, help=hint)
+
+
+def _render_summary(cert, found, related, links=None, served_status=None):
     ui.show(cert_hero(cert, found, related), ui.stats(cert_tiles(cert, found)))
-    from views.ip_profile_view import render_connections
-    render_connections(links, summary=cp.connection_summary(links),
-                       empty="No record of the run ties this certificate to an analyzed domain.")
+    if served_status is not None:
+        served_now(served_status)
+    from views.threat_profile_view import open_button as open_threat
+    with st.container(horizontal=True, vertical_alignment="center"):
+        open_threat(str(cert.get("Hash", "")).lower(), label="Threat profile of this certificate",
+                    key="cert_profile_threat")
+        if cp.text(cert.get("JA4X")):
+            open_threat(cp.text(cert.get("JA4X")).lower(), label="Threat profile of its JA4X",
+                        key="cert_profile_threat_ja4x")
+    if links is not None:
+        from views.ip_profile_view import render_connections
+        render_connections(links, summary=cp.connection_summary(links),
+                           empty="No record of the run ties this certificate to an analyzed domain.")
     ui.section("What stands out", len(found), help="Certificate: the certificate on its own. Issuer baseline, "
                                                     "Certificate Transparency, Other: against the run's other "
                                                     "certificates.")
@@ -253,10 +436,57 @@ def _shape_search(parts):
         navigation.go("certsql")
 
 
-def _render_seen(ds, digest, alerts):
+def _render_infrastructure(cert, parts, served):
+    """The certificate's connections (core.cert_graph): issuer, key, JA4X, the domains it names and the IPs seen serving
+    it; then host names and the linked certificates."""
+    pic = cert_graph.picture(cert, parts["related"], served)
+    around = cert_graph.counts(pic)
+    st.markdown("**Certificate connections**",
+                help="The certificate in the centre (ringed in its worst flag's colour); its issuer, public key, JA4X, "
+                     "the domains it names and the IPs seen serving it (Where seen → look them up); then host names "
+                     "and the other certificates linked to it.")
+    st.caption(" · ".join(f"{n} {kind.lower()}{'s' if n != 1 else ''}" for kind, n in around.items())
+               or "Nothing linked.")
+    worst = parts["found"]["Severity"].iloc[0] if not parts["found"].empty else None
+    st.plotly_chart(cert_graph.figure(pic, worst, height=620), width="stretch", config={"displaylogo": False},
+                    key=f"cert_profile_graph_{str(cert['Hash'])[:12]}")
+    if served is None:
+        st.caption("No IPs yet: *Where seen → Look up the hosts serving it* adds them.")
+
+
+def _render_served(digest, served):
+    """The hosts the Certificate Events API saw serving the certificate, with the lookup button."""
+    st.markdown("**Hosts seen serving it**", help="Hosts and IP addresses the DomainTools certificate events saw "
+                                                  "presenting this certificate in the last year.")
+    if served is None:
+        st.caption("Not looked up yet.")
+        if st.button("Look up the hosts serving it (1 API call)", key=f"cert_profile_served::{digest}",
+                     icon=":material/dns:"):
+            for error in look_up_served([digest]):
+                st.error(error, icon=":material/error:")
+            st.rerun()
+    elif served.empty:
+        st.caption("No host was seen serving it in the last year.")
+    else:
+        st.dataframe(served, hide_index=True, width="stretch",
+                     column_config={"Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD")})
+    return [] if served is None else [ip for ip in served["IP"] if ip]
+
+
+def _render_seen(ds, digest, alerts, served=None):
+    ips = _render_served(digest, served)
+    if ds is None:      # no run to profile the IPs in: analyze them as a new run
+        if ips:
+            from views.hunt_actions import analyze_button
+            unique = list(dict.fromkeys(ips))
+            analyze_button(unique[:25], f"Certificate {digest[:12]}", key=f"cert_seen_analyze::{digest}",
+                           label=f"Analyze the IPs serving it ({min(len(unique), 25)})",
+                           help="Starts a run on the IP addresses seen serving this certificate (up to 25), with the "
+                                "current collection options.")
+        st.code(digest, language=None)
+        return
     seen = cp.where_seen(digest, getattr(ds, "ctl", None), getattr(ds, "cert_observations", None),
                          getattr(ds, "cert_hostnames", None))
-    ips = []
     for name, rows in seen.items():
         st.markdown(f"**{name}** ({len(rows):,})")
         st.dataframe(rows, hide_index=True, width="stretch", height=min(320, 35 * (len(rows) + 1) + 3))

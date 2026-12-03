@@ -219,8 +219,11 @@ def _resolved(ds):
     chosen = picked.selection.rows if picked and picked.selection else []
     if chosen:
         from views.ip_profile_view import open_button
-        open_button(rows.iloc[chosen[0]]["IP"], label=f"Open {rows.iloc[chosen[0]]['IP']} in IP profile",
-                    key="bgp_resolved_open")
+        from views.threat_profile_view import open_button as open_threat
+        with st.container(horizontal=True, vertical_alignment="center"):
+            open_button(rows.iloc[chosen[0]]["IP"], label=f"Open {rows.iloc[chosen[0]]['IP']} in IP profile",
+                        key="bgp_resolved_open")
+            open_threat(rows.iloc[chosen[0]]["IP"], key="bgp_resolved_threat")
     st.download_button("Download (CSV)", lambda: rows.to_csv(index=False).encode(), "bgp_resolved_addresses.csv",
                        "text/csv", on_click="ignore", icon=":material/download:", key="bgp_resolved_csv")
 
@@ -385,7 +388,10 @@ def _ip_card(ds, ip):
         main = bgp.main_origins(origins).iloc[0]
         source = getattr(ds, "bgp_source", "") or bgp.data_source(getattr(ds, "bgp_raw", None))
         ui.show(routing_card(main, ipp.routing(ds, ip), source, title=ip))
-        open_button(ip, label="Open in IP profile", key=f"bgp_ip_profile::{ip}")
+        from views.threat_profile_view import open_button as open_threat
+        with st.container(horizontal=True, vertical_alignment="center"):
+            open_button(ip, label="Open in IP profile", key=f"bgp_ip_profile::{ip}")
+            open_threat(ip, key=f"bgp_ip_threat::{ip}")
         ui.section("Every origin seen", len(origins))
         st.dataframe(origins.drop(columns=["IP", "Domains"]), hide_index=True, width="stretch",
                      column_config={"First Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD HH:mm"),
@@ -685,8 +691,11 @@ def _registration(ds):
     chosen = picked.selection.rows if picked and picked.selection else []
     if chosen:
         from views.ip_profile_view import open_button
-        open_button(frame.iloc[chosen[0]]["IP"], label=f"Open {frame.iloc[chosen[0]]['IP']} in IP profile",
-                    key="bgp_registration_open")
+        from views.threat_profile_view import open_button as open_threat
+        with st.container(horizontal=True, vertical_alignment="center"):
+            open_button(frame.iloc[chosen[0]]["IP"], label=f"Open {frame.iloc[chosen[0]]['IP']} in IP profile",
+                        key="bgp_registration_open")
+            open_threat(frame.iloc[chosen[0]]["IP"], key="bgp_registration_threat")
     st.download_button("Download (CSV)", lambda: frame.to_csv(index=False).encode(), "ip_registration.csv",
                        "text/csv", on_click="ignore", icon=":material/download:", key="bgp_registration_csv")
 

@@ -253,25 +253,42 @@ def _batch_code(searches, values):
     st.markdown(f"**{len(frame):,} searches**, one per line" +
                 (f" (the first {ds.MAX_VALUES:,} of {len(values):,} lines)" if len(values) > ds.MAX_VALUES else "") +
                 (f"; **{bad:,}** with a problem (see the table)" if bad else "") + ".")
-    columns = ["Value", "Search", "Scout link"] + (["Problem"] if bad else [])
+    columns = ["Value", "Search", *(["Problem"] if bad else []), "Kind", "Scout link"]
     table = frame[columns].assign(**{"Scout link": frame["Scout link"].replace("", None)})   # no link: an empty cell
     st.dataframe(
         table, hide_index=True, width="stretch", height=min(38 + 35 * len(frame), 420),
         column_config={"Scout link": st.column_config.LinkColumn("DNSDB Scout", display_text="Open in DNSDB Scout",
                                                                  help="Opens Scout with this line's search filled "
                                                                       "in; empty when Scout has no link for it"),
-                       "Problem": st.column_config.Column("Problem", help="Why this line has no Scout link")})
+                       "Kind": st.column_config.Column("Kind", help="Apex domain, subdomain (and of which "
+                                                                    "domain), every name under a domain, public "
+                                                                    "suffix, IPv4/IPv6 (public or not) or range"),
+                       "Problem": st.column_config.Column("Problem", help="What is wrong with this line: it gets no "
+                                                                          "Scout link and is left out of the "
+                                                                          "commands below")})
     with st.expander(f"All commands and links ({len(frame):,} lines)", icon=":material/terminal:", expanded=True):
         show = st.segmented_control("Show as", SHOW_AS, key=SHOW_KEY, required=True, label_visibility="collapsed")
-        lines = [line for line in frame[BATCH_SHOW[show]] if line]
-        if len(lines) < len(frame):
-            st.caption(f"{len(frame) - len(lines):,} of {len(frame):,} lines have no {show} form "
-                       + ("(IPs and raw values: dnsdbflex searches names by regex or glob)." if show == "dnsdbflex"
-                          else "(see the table)."))
+        ok = frame[frame["Problem"] == ""]
+        lines = [line for line in ok[BATCH_SHOW[show]] if line]
+        if bad:
+            st.caption(f":material/error: {bad:,} line(s) with a problem are left out (see the table).")
+        gaps = ds.flex_gaps(frame) if show == "dnsdbflex" else []
+        if gaps:
+            st.info(f"**{len(gaps):,} of {len(ok):,} lines are not in the dnsdbflex list:** dnsdbflex runs DNSDB "
+                    "Flexible Search, which matches names and record values by regex or glob. It has no IP "
+                    "address or raw search, so those lines are only in **curl** and **dnsdbq** (`dnsdbq -i`). "
+                    "Not in this list: " + ", ".join(f"`{value}`" for value, _, _ in gaps[:10])
+                    + (f" and {len(gaps) - 10:,} more" if len(gaps) > 10 else "") + ".",
+                    icon=":material/info:")
+        elif len(lines) < len(ok):
+            st.caption(f"{len(ok) - len(lines):,} of {len(ok):,} lines have no {show} form (see the table).")
         labels = st.toggle("Label each line", key=LABELS_KEY, value=True,
                            help="On: each entry under a `# value · search type` line, a blank line between entries. "
                                 "Off: one bare entry per line, to paste into a script or another tool.")
-        text = ds.listing(frame, BATCH_SHOW[show], labels) or "(no valid search)"
+        text = ds.listing(frame, BATCH_SHOW[show], labels)
+        if labels and gaps:   # the left-out lines named at the end, as comments a shell ignores
+            text = "\n\n".join(t for t in (text, ds.gaps_text(gaps)) if t)
+        text = text or "(no valid search)"
         with st.container(height=360 if len(lines) > (5 if labels else 10) else "content", border=False):
             st.code(text, language="text" if show == "Scout share link" else "bash",
                     wrap_lines=show == "Scout share link")
@@ -297,6 +314,12 @@ def render_dnsdb_page():
             st.info(f"{len(values):,} values: **Search** runs one value at a time. The curl and dnsdbq commands and a "
                     "DNSDB Scout link for each line are on the right; to analyze them all, paste them on **Start**.",
                     icon=":material/format_list_bulleted:")
+            wrong = [(s.value, ds.problems(s)[0]) for s in searches if ds.problems(s)]
+            if wrong:
+                st.warning(f"**{len(wrong):,} line(s) to fix** (left out of the commands and links):\n\n"
+                           + "\n".join(f"- `{value}`: {issue}" for value, issue in wrong[:10])
+                           + (f"\n- … and {len(wrong) - 10:,} more (see the table)" if len(wrong) > 10 else ""),
+                           icon=":material/edit_note:")
         elif typed:
             for issue in issues:
                 st.warning(issue, icon=":material/edit_note:")

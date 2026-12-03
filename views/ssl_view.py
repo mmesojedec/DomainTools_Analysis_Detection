@@ -70,8 +70,9 @@ CERT_TAB_KEY = "cert_tab"   # the selected tab; other pages open one with naviga
 SELF_SIGNED_TAB = "Self-Signed"
 JA4X_TAB = "JA4X & C2"
 FAMILIES_TAB = "Families & anomalies"
+CLUSTERS_TAB = "Shared certificates"
 CERT_TABS = ["Overview", SELF_SIGNED_TAB, "Validity & keys", JA4X_TAB, "Issuers & policies", "CT logs",
-             FAMILIES_TAB, "Field breakdown"]
+             FAMILIES_TAB, CLUSTERS_TAB, "Field breakdown"]
 
 
 TREEMAP_CERTS = 15   # certificates drawn per target domain in the SAN treemap; the rest are one box
@@ -516,6 +517,8 @@ def _render_ja4x(unique_certs):
         if c_find.button("Find certificates with this JA4X", icon=":material/badge:", key="ja4x_find",
                          width="stretch", help="Opens CertsQL with `ja4x equals` and this value; search from there."):
             _open_ja4x_search(value)
+        from views.threat_profile_view import open_button as open_threat
+        open_threat(value, label="Threat profile of this JA4X", key="ja4x_threat")
         render_ja4x_card(value, unique_certs, key="ja4x_tab_card")
     with st.expander("Look up any JA4X", icon=":material/fingerprint:"):
         typed = st.text_input("JA4X", key="ja4x_lookup", placeholder="e.g. 2166164053c1_2166164053c1_30d204a01551",
@@ -947,7 +950,91 @@ def _render_families(ds):
         open_button(digest, key="cert_anomaly_open", container=c_open)
 
 
-def render_ssl_lens(ds, threats, thresholds):
+def _render_clusters(ds, profiles, high_risk):
+    """Domains requested together on one certificate, grouped across certificates (core.san_clusters)."""
+    from core import cert_profile as cp
+    from core import san_clusters as sc
+    from views.cert_profile_view import open_button
+    from views.hunt_actions import analyze_button
+    ui.section("Shared-certificate clusters", help="A certificate authority checks control of every name on a "
+                                                   "certificate, so the registered domains on one certificate were in "
+                                                   "one requester's hands. Following those links across certificates "
+                                                   "groups the domains into clusters.")
+    explainer("Reading shared-certificate clusters", f"""
+* **A cluster**: registered domains linked by certificates that name more than one of them; certificates {{a, b}} and {{b, c}} put a, b and c in one cluster. The ID (K-…) stays the same for the same domains.
+* **Left out**: certificates naming a shared CDN or platform host (Cloudflare, Fastly, Akamai, CloudFront …), certificates naming more than the chosen number of registered domains (bulk and shared-hosting certificates) and IP addresses. These link unrelated customers, not one operator.
+* **Flagged**: analyzed domains whose Unified Risk Score is at least the High-Risk Score Cutoff ({high_risk}). **Risk** follows the flagged share: High from 50%, Medium from 20%, Low below.
+* **Leads**: domains in a cluster with flagged ones that are not flagged and not analyzed in this run. They share certificates with risky domains: leads to check, not verdicts. *Analyze the leads* starts a run on them.
+* **Bridges**: a domain or certificate whose removal splits the cluster. A reseller's or hosting provider's certificate often shows up as one, so check bridges before trusting a large cluster.
+* The certificates are the run's: those found for the analyzed domains. A cluster can grow further by searching CertsQL for its domains.
+""")
+    certs = cp.certificates(ds.ssl)
+    if certs.empty:
+        st.info("No certificate in the analysis window.")
+        return
+    c_max, _ = st.columns([1, 3])
+    max_domains = c_max.number_input("Leave out certificates naming more than … registered domains", 2, 500,
+                                     sc.MAX_DOMAINS, key="san_cluster_max",
+                                     help="Bulk and shared-hosting certificates name many unrelated customers.")
+    flagged = set()
+    if profiles is not None and not profiles.empty and "Unified Risk" in profiles:
+        risky = profiles[pd.to_numeric(profiles["Unified Risk"], errors="coerce") >= high_risk]
+        flagged = {str(d).lower() for d in risky["Domain"]}
+    analyzed = {str(d).lower() for d in ds.selected_domains}
+    result = sc.build(certs, flagged=flagged, max_domains=int(max_domains))
+    frame = sc.table(result, analyzed=analyzed)
+    slots = metric_slots(5)
+    for slot, (name, value, help_text) in zip(slots, [
+            ("Clusters", f"{len(result.clusters):,}", "Groups of two or more registered domains"),
+            ("Linking certificates", f"{result.linking:,} of {result.certificates:,}",
+             "Certificates naming two or more registered domains"),
+            ("Left out", f"{result.shared + result.bulk:,}",
+             f"{result.shared:,} shared CDN / platform, {result.bulk:,} bulk certificate(s)"),
+            ("With flagged domains", f"{int((frame['Flagged'] > 0).sum()) if not frame.empty else 0:,}", None),
+            ("Leads", f"{int(frame['Leads'].sum()) if not frame.empty else 0:,}",
+             "Unflagged, unanalyzed domains in clusters with flagged ones")]):
+        metric(slot, name, value, help=help_text)
+    if not result.clusters:
+        st.success("No two registered domains share a certificate in this run (after leaving out shared and bulk "
+                   "certificates).")
+        return
+    st.dataframe(frame, hide_index=True, width="stretch", column_config={
+        "Flagged %": st.column_config.ProgressColumn(format="%d%%", min_value=0, max_value=100),
+        "Domain list": st.column_config.TextColumn(width="large"),
+        "First issued": st.column_config.DatetimeColumn(format="YYYY-MM-DD"),
+        "Last issued": st.column_config.DatetimeColumn(format="YYYY-MM-DD")})
+    by_id = {c.id: c for c in result.clusters}
+    labels = {c.id: f"{c.id} · {len(c.domains)} domains · {len(c.certificates)} certificate(s)"
+                    + (f" · {c.risk} risk" if c.risk else "") for c in result.clusters}
+    picked = st.selectbox("Look at one cluster", list(labels), format_func=labels.get, key="san_cluster_pick")
+    cluster = by_id.get(picked)
+    if cluster is None:
+        return
+    for line in sc.describe(cluster, analyzed):
+        st.markdown(f"- {line}")
+    chart(sc.figure(cluster, analyzed=analyzed), height=560)
+    st.caption("Circles are registered domains (red: flagged, green: analyzed in this run), triangles the "
+               "certificates linking them; bridges are drawn larger.")
+    leads = [d for d in cluster.leads if d not in analyzed]
+    c_leads, c_go = st.columns([3, 1], vertical_alignment="bottom")
+    if leads:
+        c_leads.markdown("**Leads:** " + ", ".join(f"`{d}`" for d in leads[:30])
+                         + (f" and {len(leads) - 30} more" if len(leads) > 30 else ""))
+        analyze_button(leads[:100], f"Shared certificates {cluster.id}", key=f"san_cluster_analyze::{cluster.id}",
+                       label=f"Analyze the leads ({min(len(leads), 100)})", container=c_go)
+    members = sc.certificate_table(cluster, certs)
+    st.dataframe(members, hide_index=True, width="stretch", column_config={
+        "Not Before": st.column_config.DatetimeColumn(format="YYYY-MM-DD"),
+        "Domains": st.column_config.TextColumn(width="large")})
+    names = {r["Hash"]: f"{r['Common Name'] or r['Hash'][:16]} · {r['Issuer']} · {r['Links']} domains"
+             for r in members.to_dict("records")}
+    c_cert, c_open = st.columns([3, 1], vertical_alignment="bottom")
+    digest = c_cert.selectbox("Its certificates", list(names), format_func=names.get, key="san_cluster_cert")
+    if digest:
+        open_button(digest, key="san_cluster_open", container=c_open)
+
+
+def render_ssl_lens(ds, threats, thresholds, profiles=None):
     st.header("Certificates", help="Cryptographic and X.509 telemetry across active and historical certificates.")
     if ds.ssl.empty:
         empty_state("No certificate data for the selected domains.", "sources", "Check the certificate lookups")
@@ -968,6 +1055,7 @@ def render_ssl_lens(ds, threats, thresholds):
          lambda: _render_caa(ds, unique_certs)],
         [lambda: _render_ct_logs(ds, unique_certs)],
         [lambda: _render_families(ds)],
+        [lambda: _render_clusters(ds, profiles, thresholds.get("high_risk_score", 70))],
         [lambda: _render_field_breakdown(ds)],
     ]
     for tab, parts in zip(tabs, renderers):   # only the open tab is drawn

@@ -4,6 +4,7 @@ import re
 import pandas as pd
 
 from core.helpers import is_ip_address, optional_bool, safe_bool
+from core.intel_data import KNOWN_C2_SUBJECTS
 
 # Issuer name fragments (CN / O / DN, lowercase) of publicly trusted CAs and their intermediates
 PUBLIC_CA_MARKERS = (
@@ -26,6 +27,41 @@ CA_FAMILIES = (
     ("sectigo", "Sectigo / Comodo", ("sectigo", "comodo", "usertrust"), None),
     ("amazon", "Amazon Trust Services", ("amazon", "awstrust"), None),
 )
+
+# CA/Browser Forum maximum validity of a publicly trusted TLS certificate by issuance date (ballot SC-081 from 2026),
+# newest first: 398 days from 2020-09-01, 200 from 2026-03-15, 100 from 2027-03-15, 47 from 2029-03-15
+CABF_VALIDITY_CUTOFF = pd.Timestamp("2020-09-01")
+CABF_VALIDITY_LIMITS = (
+    (pd.Timestamp("2029-03-15"), 47),
+    (pd.Timestamp("2027-03-15"), 100),
+    (pd.Timestamp("2026-03-15"), 200),
+    (CABF_VALIDITY_CUTOFF, 398),
+)
+
+
+def cabf_max_validity(issued):
+    """Maximum validity in days for a publicly trusted certificate issued at `issued` (the current rule when it is
+    unknown; None before 2020-09-01)."""
+    if issued is None or pd.isna(issued):
+        return CABF_VALIDITY_LIMITS[-1][1]
+    issued = pd.Timestamp(issued)
+    issued = issued.tz_convert(None) if issued.tzinfo else issued
+    return next((days for start, days in CABF_VALIDITY_LIMITS if issued >= start), None)
+
+
+def cabf_limit_text(issued):
+    """"200-day limit for certificates issued from 2026-03-15" (the rule that applied when it was issued)."""
+    days = cabf_max_validity(issued)
+    if days is None:
+        return ""
+    start = next(start for start, limit in CABF_VALIDITY_LIMITS if limit == days)
+    return f"{days}-day limit for publicly trusted certificates issued from {start:%Y-%m-%d}"
+
+
+def cabf_schedule_text():
+    """The whole schedule in one line, oldest first."""
+    return ", ".join(f"{days} days from {start:%Y-%m-%d}" for start, days in reversed(CABF_VALIDITY_LIMITS))
+
 
 MIN_RSA_BITS = 2048
 MIN_EC_BITS = 224
@@ -60,6 +96,37 @@ def cert_duration_days(cert):
     if pd.notna(not_before) and pd.notna(not_after):
         return float((not_after - not_before).days)
     return None
+
+
+_PUPY_UNIT = re.compile(r"(?:^|[,/]\s*)OU\s*=\s*CONTROL\s*(?:,|/|$)")
+_PUPY_ORG = re.compile(r"(?:^|[,/]\s*)O\s*=\s*([A-Za-z]{10})\s*(?:,|/|$)")
+
+
+def known_c2_subject(cert):
+    """(tool, field, value) when the certificate carries a C2 framework's default subject (KNOWN_C2_SUBJECTS on the
+    common name or issuer; PupyRAT: subject unit CONTROL with a random 10-letter organization), else None."""
+    for field in ("Common Name", "Issuer"):
+        value = str(cert.get(field) or "").strip()
+        tool = KNOWN_C2_SUBJECTS.get(value.lower())
+        if tool:
+            return tool, field, value
+    dn = str(cert.get("Subject DN") or "")
+    org = _PUPY_ORG.search(dn)
+    if _PUPY_UNIT.search(dn) and org:
+        return "PupyRAT (default certificate)", "Subject DN", dn
+    return None
+
+
+def key_usage_without_signature(cert):
+    """True when a certificate that is not a CA lists key usages but not digital signature: TLS with ephemeral keys
+    (every TLS 1.3 handshake) needs the server to sign, and public CAs always set it; tool-made certificates may not."""
+    usages = cert.get("Key Usage")
+    usages = [str(u).lower().replace("_", " ") for u in usages] if isinstance(usages, (list, tuple)) else \
+        [u.strip().lower().replace("_", " ") for u in str(usages or "").strip("[]").replace("'", "").split(",")]
+    usages = [u for u in usages if u and u not in ("nan", "none")]
+    raw = cert.get("Basic Constraints")
+    is_ca = raw.get("is_ca") if isinstance(raw, dict) else "ca:true" in str(raw or "").lower().replace(" ", "")
+    return bool(usages) and not is_ca and not any("digital signature" in u for u in usages)
 
 
 def cert_is_self_signed(cert):

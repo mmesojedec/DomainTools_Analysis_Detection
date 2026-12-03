@@ -157,7 +157,9 @@ def _render_verdict(alert, key):
 
 
 def _render_actions(alert, domain, path, key):
+    from views.threat_profile_view import open_button as open_threat
     with st.container(horizontal=True, vertical_alignment="center"):
+        open_threat(domain, key=f"triage_console_threat::{key}")
         if not is_ip_address(domain):
             navigation.jump_button("profile", "Domain profile", {"profile_domain": domain},
                                    button_key=f"triage_console_profile::{key}", type="tertiary",

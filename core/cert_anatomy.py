@@ -3,7 +3,7 @@ Certificate anatomy: one certificate drawn as a single HTML view, replacing the 
 - A header: the trust flow (issuer → certificate → names), the role / status / served tags and the verdict.
 - A field fingerprint: one cell per X.509 field, filled, empty or flagged, so a certificate's completeness and its
   problems read at a glance (and two certificates compare by eye).
-- A validity timeline (issued → now → expiry, with the 398-day limit when it runs longer) and a key strength meter.
+- A validity timeline (issued → now → expiry, with the CA/Browser Forum limit of its issue date when it runs longer) and a key strength meter.
 - One card per section in the certificate's own order, with how many of its fields are filled, every field with a
   value drawn for its kind (DN parts, SAN chips with the analyzed domains highlighted, JA4X in its three parts,
   fingerprints in groups of four, yes / no pills, dates with how long ago) and the flags right under the field.
@@ -16,7 +16,8 @@ import re
 import pandas as pd
 
 from core import ja4x
-from core.cert_profile import CA_BROWSER_MAX_DAYS, FIELD_GROUPS, _empty, _values, publicly_trusted, text, when
+from core.cert_profile import FIELD_GROUPS, _empty, _values, publicly_trusted, text, when
+from core.cert_utils import cabf_max_validity, cabf_schedule_text
 from core.intel_data import SEVERITY_COLORS, SEVERITY_RANK
 
 FIELD_HELP = {
@@ -32,8 +33,8 @@ FIELD_HELP = {
     "Issuer DN": "The issuer's full distinguished name. It equals the subject's on a self-signed certificate.",
     "Not Before": "When the certificate starts being valid: close to when it was issued.",
     "Not After": "When the certificate stops being valid.",
-    "Duration": f"Days between Not Before and Not After. Publicly trusted TLS certificates may run up to "
-                f"{CA_BROWSER_MAX_DAYS} days.",
+    "Duration": "Days between Not Before and Not After. Publicly trusted TLS certificates may run at most "
+                f"{cabf_schedule_text()} (by issue date, CA/Browser Forum ballot SC-081).",
     "Validation Level": "DV: domain control only. OV: organization checked. EV: extended checks.",
     "Public Key Algo": "The key type: RSA, or an elliptic curve (EC / ECDSA, Ed25519).",
     "Public Key Bits": "Key size. RSA below 2048 bits is weak; EC 256 bits is about as strong as RSA 3072.",
@@ -118,6 +119,11 @@ CSS = """
 .ca .dna span{width:14px;height:22px;border-radius:3px;background:var(--ca-accent);opacity:.85}
 .ca .dna span.empty{background:var(--ca-line);opacity:.6}
 .ca .dna span.gap{width:8px;background:transparent}
+.ca .dna span.flag{opacity:1;color:#fff;font-size:10px;font-weight:700;text-align:center;line-height:22px}
+.ca .why{list-style:none;margin:8px 0 0;padding:0;font-size:13px}
+.ca .why li{margin:3px 0}
+.ca .why .num{display:inline-block;min-width:18px;height:18px;line-height:18px;border-radius:4px;color:#fff;font-size:11px;text-align:center;margin-right:6px}
+.ca .meaning{margin-top:4px}
 .ca .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--ca-mute);margin-top:6px}
 .ca .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 .ca .twin{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px}
@@ -420,8 +426,9 @@ def _timeline(cert, now):
     if pd.isna(start) or pd.isna(end) or end <= start:
         return '<div class="strip"><h5>Validity</h5><div class="rel">No validity dates in the source.</div></div>'
     days = (end - start).days
-    limit = start + pd.Timedelta(days=CA_BROWSER_MAX_DAYS)
-    show_limit = days > CA_BROWSER_MAX_DAYS and publicly_trusted(cert) is not False
+    max_days = cabf_max_validity(start) or 398
+    limit = start + pd.Timedelta(days=max_days)
+    show_limit = days > max_days and publicly_trusted(cert) is not False
     lo, hi = min(start, now), max(end, now, limit if show_limit else end)
     span = (hi - lo).total_seconds() or 1
 
@@ -432,7 +439,7 @@ def _timeline(cert, now):
     used = min(100, max(0, (now - start).total_seconds() / ((end - start).total_seconds()) * 100))
     state = ("expired " + _ago(end, now) if expired else "not valid yet: starts " + _ago(start, now) if early
              else f"{(end - now).days:,} d left · {used:.0f}% of its life used")
-    limit_html = (f'<div class="limit" style="left:{pos(limit):.1f}%"><em>{CA_BROWSER_MAX_DAYS}-day limit</em></div>'
+    limit_html = (f'<div class="limit" style="left:{pos(limit):.1f}%"><em>{max_days}-day limit</em></div>'
                   if show_limit else "")
     return (f'<div class="strip"><h5>Validity</h5><div class="big">{days:,} days '
             f'<span class="rel">{_e(state)}</span></div>'
@@ -477,26 +484,52 @@ def _ring(pct, colour):
             f"</i><span>{pct:.0f}%</span></div>")
 
 
+SEVERITY_MEANING = {   # what each colour of the field fingerprint means (the flags' severities, cert_profile.flags)
+    "Critical": "matches a known attack tool (C2 JA4X or default subject)",
+    "High": "no public CA issues this, or its crypto can be broken (self-signed, weak key, SHA-1, CA:TRUE)",
+    "Medium": "breaks a rule or is unusual (over the validity limit, no SCTs, expired, odd key usage)",
+    "Low": "worth knowing (wildcard, many names, short-lived, expiring soon)",
+}
+
+
 def _fingerprint(cert, by_column):
-    cells = []
+    """One cell per field; a flagged cell is numbered and its number listed below with the field and the finding,
+    worst first, so it is clear which field is Critical and why."""
+    cells, flagged = [], []
     for number, (section, fields) in enumerate(FIELD_GROUPS):
         if number:
             cells.append('<span class="gap"></span>')
         for label, column in fields:
             value = text(field_value(cert, column), 60)
-            severity = _worst(s for s, _ in by_column.get(column, []))
+            findings = by_column.get(column, [])
+            severity = _worst(s for s, _ in findings)
             tip = f"{section} · {label}: {value or 'empty'}"
             if severity:
-                cells.append(f'<span title="{_e(tip)}" style="background:{_severity_colour(severity)};opacity:1">'
-                             "</span>")
+                flagged.append((SEVERITY_RANK.get(severity, 9), len(flagged), severity, section, label, findings))
+                cells.append(f'<span class="flag" title="{_e(tip)}" style="background:{_severity_colour(severity)}">'
+                             f"{len(flagged)}</span>")
             else:
                 cells.append(f'<span class="{"" if value else "empty"}" title="{_e(tip)}"></span>')
+    filled = sum(1 for _, fields in FIELD_GROUPS for _, c in fields if text(field_value(cert, c), 60))
+    total = sum(len(fields) for _, fields in FIELD_GROUPS)
+    def why(label, findings):     # the findings, without the field's name again when a finding starts with it
+        said = "; ".join(f for _, f in sorted(findings, key=lambda x: SEVERITY_RANK.get(x[0], 9)))
+        return said if said.lower().startswith(label.lower()) else f"{label}: {said}"
+    rows = "".join(
+        f'<li><b class="num" style="background:{_severity_colour(sev)}">{i + 1}</b>'
+        f'<b>{_e(sev)}</b> · {_e(section)} · {_e(why(label, findings))}</li>'
+        for _, i, sev, section, label, findings in sorted(flagged))
+    listing = (f'<ul class="why">{rows}</ul>' if rows else
+               '<div class="legend">No field is flagged.</div>')
+    used = {entry[2] for entry in flagged}
+    meaning = "".join(f'<span><i style="background:{_severity_colour(s)}"></i><b>{s}</b>: {_e(SEVERITY_MEANING[s])}'
+                      "</span>" for s in SEVERITY_MEANING if s in used)
     legend = ('<div class="legend"><span><i style="background:#6366f1"></i>filled</span>'
               '<span><i style="background:rgba(127,127,127,.4)"></i>empty</span>'
-              + "".join(f'<span><i style="background:{_severity_colour(s)}"></i>{s}</span>'
-                        for s in ("Critical", "High", "Medium", "Low"))
-              + "<span>one cell per field, sections apart: hover a cell</span></div>")
-    return f'<div class="strip"><h5>Field fingerprint</h5><div class="dna">{"".join(cells)}</div>{legend}</div>'
+              f"<span>{filled} of {total} fields filled; a coloured cell is a flagged field, numbered below; hover a "
+              "cell for its value</span></div>")
+    return (f'<div class="strip"><h5>Field fingerprint</h5><div class="dna">{"".join(cells)}</div>{legend}'
+            f'{listing}<div class="legend meaning">{meaning}</div></div>')
 
 
 USUAL = "Issuer's usual"

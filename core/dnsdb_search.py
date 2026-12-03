@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, replace
 
 import pandas as pd
 
-from core.helpers import is_ip_address, normalize_cidr, refang_domain, registrable_domain
+from core.helpers import _TLD_EXTRACTOR, is_ip_address, normalize_cidr, refang_domain, registrable_domain
 
 API_BASE = "https://api.dnsdb.info/dnsdb/v2"
 SCOUT_URL = "https://scout.dnsdb.info/dashboard"
@@ -106,17 +106,143 @@ def _name_part(value):
     return value[:-2] if value.endswith(".*") else value
 
 
+_IPV4_SHAPE = re.compile(r"^[0-9]+(?:\.[0-9]*)+(?:/[0-9]*)?$|^\.[0-9.]*$")   # digits and dots: meant as an IPv4
+_IPV6_SHAPE = re.compile(r"^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*:[0-9a-fA-F:.]*(?:/[0-9]*)?$")   # two colons or more
+_LABEL = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$")
+MAX_NAME, MAX_LABEL = 253, 63
+
+
+def looks_like_ip(text):
+    """Written like an IP address, CIDR or range (digits and dots, or hex and colons), valid or not."""
+    value = _undefang(text).replace(" ", "")
+    match = _IP_RANGE.match(value)
+    parts = match.groups() if match else (value,)
+    return bool(value) and all(_IPV4_SHAPE.match(p) or _IPV6_SHAPE.match(p) for p in parts)
+
+
+def _ipv4_problem(text):
+    if not text:
+        return "an address is missing"
+    octets = text.split(".")
+    if any(o == "" for o in octets):
+        return f"`{text}` has an empty part (`..` or a dot at an end)"
+    if len(octets) != 4:
+        return f"`{text}` has {len(octets)} parts, an IPv4 address has 4"
+    if big := [o for o in octets if int(o) > 255]:
+        return f"`{text}`: {big[0]} is over 255"
+    if any(len(o) > 1 and o.startswith("0") for o in octets):
+        return f"`{text}` has a leading zero (write 10.0.0.1, not 010.000.000.001)"
+    return ""
+
+
+def ip_problem(text):
+    """Why a value written like an IP, CIDR or range is not a valid one ("" when it is)."""
+    value = _undefang(text).replace(" ", "")
+    if is_ip_address(value) or normalize_cidr(value) or _ip_range(value):
+        return ""
+    if match := _IP_RANGE.match(value):
+        first, last = match.groups()
+        reason = next((r for r in (ip_problem(first), ip_problem(last)) if r), "")
+        return reason or f"`{value}` is not a valid address range (first-last)"
+    address, _, length = value.partition("/")
+    if "/" in value:
+        if reason := ip_problem(address):
+            return reason
+        top = 32 if "." in address and ":" not in address else 128
+        return f"`/{length}` is not a prefix length for this address (0 to {top})"
+    if ":" in address:
+        return f"`{address}` is not a valid IPv6 address"
+    return _ipv4_problem(address) or f"`{address}` is not a valid IPv4 address"
+
+
+def _public_suffix(name):
+    """The name's public suffix (`co.uk`), or "" when it ends in no known one."""
+    if _TLD_EXTRACTOR is None:
+        return name.rsplit(".", 1)[-1] if "." in name else ""
+    return _TLD_EXTRACTOR(name).suffix
+
+
+def name_problem(text):
+    """Why a name (wildcards at the ends allowed) cannot be a DNS name ("" when it can)."""
+    name = _name_part(clean_value("rrset", text)).rstrip(".")
+    if not name:
+        return "Type a name after the wildcard."
+    if ".." in name or name.startswith("."):
+        return f"`{name}` has an empty label (`..` or a dot at the start)."
+    if len(name) > MAX_NAME:
+        return f"`{name[:40]}…` is {len(name)} characters: a DNS name is at most {MAX_NAME}."
+    try:
+        ascii_name = name.encode("idna").decode() if not name.isascii() else name
+    except UnicodeError:
+        return f"`{name}` is not a valid internationalized name."
+    labels = ascii_name.split(".")
+    if long := [lb for lb in labels if len(lb) > MAX_LABEL]:
+        return f"The label `{long[0][:20]}…` is {len(long[0])} characters: a label is at most {MAX_LABEL}."
+    if bad := sorted({c for c in ascii_name if not (c.isalnum() or c in "-_.")}):
+        return f"`{name}` has a character a DNS name cannot have: {' '.join(f'`{c}`' for c in bad)}."
+    if len(labels) > 1 and labels[-1].isdigit():
+        return f"`{name}` ends in a number, which no top-level domain is: is it a mistyped IP address?"
+    return ""
+
+
+def name_scope(text):
+    """
+    Where a lookup name sits: (kind, apex) with kind one of Apex, Subdomain, Every name under, Names starting with,
+    Public suffix, Single label, Unknown TLD; apex is its registrable domain ("" when it has none).
+    """
+    value = clean_value("rrset", text)
+    name = _name_part(value).rstrip(".")
+    if not name or name_problem(text):
+        return "", ""
+    if value.endswith(".*"):
+        return "Names starting with", ""
+    if "." not in name:
+        return "Single label", ""
+    suffix = _public_suffix(name)
+    if not suffix:
+        return "Unknown TLD", ""
+    if name == suffix:
+        return "Public suffix", ""
+    apex = registrable_domain(name)
+    if value.startswith("*."):
+        return "Every name under", apex
+    return ("Apex", apex) if name == apex else ("Subdomain", apex)
+
+
+def scope_text(search):
+    """The lookup name's place in the DNS, short (`Apex`, `Subdomain of example.com`), or the address kind."""
+    if search.mode == "rdata_ip":
+        value = _undefang(search.value).replace(" ", "")
+        if ip_problem(value):
+            return ""
+        if cidr := normalize_cidr(value):
+            net = ipaddress.ip_network(cidr)
+            return f"Range /{net.prefixlen} ({net.num_addresses:,} addresses)"
+        if _ip_range(value):
+            return "Address range"
+        ip = ipaddress.ip_address(value)
+        return f"IPv{ip.version}" + ("" if ip.is_global else " (not public)")
+    if search.mode not in ("rrset", "rdata_name"):
+        return ""
+    kind, apex = name_scope(search.value)
+    if kind == "Subdomain":
+        return f"Subdomain of {apex}"
+    if kind == "Every name under":
+        return f"Every name under {_name_part(clean_value('rrset', search.value))}"
+    return kind
+
+
 def detect(text):
     """
     The search a typed value most likely means: an IP, CIDR or address range → RData IP; `*.example.com` or
-    `www.example.*` → an RRset wildcard; regex signs (^ $ \\ ( ) | + ? { }) → regex; any other `*` or `[` → glob;
+    `www.example.*` → an RRset wildcard (a value written like an address but not a valid one, `5.5.5..5`, too); regex signs (^ $ \\ ( ) | + ? { }) → regex; any other `*` or `[` → glob;
     anything else → an RRset name lookup.
     """
     value = _undefang(text)
     if not value:
         return "rrset"
-    if is_ip_address(value) or normalize_cidr(value) or _ip_range(value):
-        return "rdata_ip"
+    if is_ip_address(value) or normalize_cidr(value) or _ip_range(value) or looks_like_ip(value):
+        return "rdata_ip"   # an address mistyped (5.5.5..5) is still meant as one: its problem says what is wrong
     rest = _name_part(value)
     if "*" not in rest and "[" not in rest and not _REGEX_SIGNS.search(rest):
         return "rrset"
@@ -170,7 +296,9 @@ def problems(search):
                     issues.append(f"{name} does not parse: {exc}.")
     elif search.mode == "rdata_ip":
         if not (is_ip_address(value) or normalize_cidr(value.replace(",", "/")) or _ip_range(value)):
-            issues.append("Not an IP address, CIDR range (a.b.c.d/len) or address range (first-last).")
+            reason = ip_problem(value.replace(",", "/")) if looks_like_ip(value.replace(",", "/")) else ""
+            issues.append(f"Not a valid IP address: {reason}." if reason else
+                          "Not an IP address, CIDR range (a.b.c.d/len) or address range (first-last).")
     elif search.mode in ("rrset_raw", "rdata_raw"):
         if not _HEX.match(value):
             issues.append("Raw searches take hex digits, two per byte (e.g. 076578616d706c6503636f6d00).")
@@ -181,6 +309,13 @@ def problems(search):
                           "other patterns.")
         if _REGEX_SIGNS.search(inner):
             issues.append("This looks like a regular expression: use *Flexible: regex*.")
+        if search.mode in ("rrset", "rdata_name") and not issues:
+            if looks_like_ip(search.value):
+                reason = ip_problem(search.value)
+                issues.append(f"This is written like an IP address but is not a valid one: {reason}." if reason else
+                              "This is an IP address: use *RData: IP*.")
+            elif reason := name_problem(search.value):
+                issues.append(reason)
     if search.after and search.before and search.after >= search.before:
         issues.append("*Seen after* is not before *Seen before*: nothing can match.")
     return issues
@@ -192,6 +327,31 @@ def notes(search):
     value = clean_value(search.mode, search.value)
     if search.mode == "rdata_ip" and search.rrtype not in ("ANY", "A", "AAAA"):
         out.append("An IP search returns A and AAAA records only: the record type is not sent.")
+    if search.mode in ("rrset", "rdata_name") and not problems(search):
+        kind, apex = name_scope(search.value)
+        name = _name_part(value)
+        if edged := [lb for lb in name.split(".") if lb.startswith("-") or lb.endswith("-")]:
+            out.append(f"The label `{edged[0]}` starts or ends with a hyphen: not a valid host name (DNSDB may "
+                       "still have records for it).")
+        if kind == "Apex" and search.mode == "rrset":
+            out.append(f"`{name}` is an apex domain: the lookup returns its own records only. `*.{name}` adds every "
+                       "name under it.")
+        elif kind == "Subdomain":
+            out.append(f"`{name}` is a subdomain of `{apex}`: only this name's records. Look up `{apex}` or "
+                       f"`*.{apex}` for the whole domain.")
+        elif kind == "Public suffix":
+            out.append(f"`{name}` is a public suffix (like `com` or `co.uk`), not a registered domain"
+                       + (": `*.` under it is a very wide search." if value.startswith("*.") else "."))
+        elif kind == "Single label":
+            out.append(f"`{name}` has no dot: a top-level domain or an internal name, not a registered domain.")
+        elif kind == "Unknown TLD":
+            out.append(f"`{name}` does not end in a known top-level domain: check for a typo (internal names exist "
+                       "in DNSDB too).")
+    if search.mode == "rdata_ip" and not problems(search):
+        ip_text = _undefang(search.value).replace(" ", "")
+        if is_ip_address(ip_text) and not ipaddress.ip_address(ip_text).is_global:
+            out.append(f"`{ip_text}` is not a public address (private, loopback, reserved, …): public DNS seldom "
+                       "points to it, so expect few records.")
     if search.mode == "glob" and value and not value.endswith(("*", ".")):
         out.append("DNSDB names end with a dot (`example.com.`): end the glob with `.` or `*` to match whole names.")
     if search.mode == "regex" and value and "^" not in value and "$" not in value:
@@ -531,7 +691,7 @@ def expand(template, values, auto=True, subdomains=False):
     return out
 
 
-BATCH_COLUMNS = ["Value", "Search", "Problem", "Scout link", "curl", "dnsdbq", "dnsdbflex"]
+BATCH_COLUMNS = ["Value", "Search", "Kind", "Problem", "Scout link", "curl", "dnsdbq", "dnsdbflex"]
 
 
 def batch_frame(searches):
@@ -541,9 +701,39 @@ def batch_frame(searches):
         issues = problems(search)
         value = clean_value(search.mode, search.value)
         rows.append({"Value": value.replace(",", "/") if search.mode == "rdata_ip" else value, "Search": search.label,
-                     "Problem": issues[0] if issues else "", "Scout link": "" if issues else scout_link(search),
+                     "Kind": "" if issues else scope_text(search), "Problem": issues[0] if issues else "", "Scout link": "" if issues else scout_link(search),
                      "curl": curl(search), "dnsdbq": cli(search), "dnsdbflex": flex_cli(search)})
     return pd.DataFrame(rows, columns=BATCH_COLUMNS)
+
+
+def flex_gaps(frame):
+    """
+    The batch_frame lines (with no problem) that have no dnsdbflex form, as (value, search type, why). dnsdbflex runs
+    Flexible Search: names or record values matched by regex or glob. It has no address or raw (hex) search, and on
+    record values indexes only some types.
+    """
+    out = []
+    for _, row in frame.iterrows():
+        if row["dnsdbflex"] or row.get("Problem"):
+            continue
+        label = row["Search"]
+        if label == SEARCHES["rdata_ip"][0]:
+            why = "dnsdbflex has no IP search (Flexible Search does not index addresses)"
+        elif label in (SEARCHES["rrset_raw"][0], SEARCHES["rdata_raw"][0]):
+            why = "dnsdbflex has no raw (hex) search"
+        else:
+            why = "Flexible Search does not index this record type"
+        out.append((row["Value"], label, why))
+    return out
+
+
+def gaps_text(gaps, tool="dnsdbflex"):
+    """The lines with no `tool` form as `#` comment lines, to append to a listing (safe to paste into a shell)."""
+    if not gaps:
+        return ""
+    lines = [f"# Not in {tool}: use curl or dnsdbq for these {len(gaps):,} line(s)"]
+    lines += [f"#   {value} · {label}: {why}" for value, label, why in gaps]
+    return "\n".join(lines)
 
 
 def mode_counts(values):
@@ -556,8 +746,10 @@ def listing(frame, column, labels=True):
     """
     The batch_frame `column` (curl, dnsdbq, dnsdbflex or Scout link) as one text to copy, lines with none left out.
     `labels`: each entry under a `# value · search type` line, entries a blank line apart; else one bare entry per line.
+    Lines with a problem are left out: DNSDB would refuse them or search something else than meant.
     """
-    rows = [(row["Value"], row["Search"], row[column]) for _, row in frame.iterrows() if row[column]]
+    rows = [(row["Value"], row["Search"], row[column]) for _, row in frame.iterrows()
+            if row[column] and not row.get("Problem")]
     if not labels:
         return "\n".join(entry for _, _, entry in rows)
     return "\n\n".join(f"# {value} · {search}\n{entry}" for value, search, entry in rows)

@@ -240,6 +240,14 @@ def examples(today=None):
         "DV policy, no subject organization": 'certificate_policy.policy_oid equals "2.23.140.1.2.1"\nAND\n'
                                               'subject_organization does_not_exist true\nAND\n'
                                               'san_dns ends_with ".domaintools.com"',
+        "AsyncRAT default certificate (subject and issuer AsyncRAT Server), still valid":
+            'subject_common_name equals "AsyncRAT Server"\nAND\nissuer_common_name equals "AsyncRAT Server"\nAND\n'
+            f'validity_not_after greater_than "{now}"',
+        "Coyote banking trojan certificate (EASport Games), still valid":
+            f'subject_common_name equals "EASport Games"\nAND\nvalidity_not_after greater_than "{now}"',
+        "PupyRAT default certificate (self-signed, unit CONTROL), still valid":
+            'subject_organizational_unit equals "CONTROL"\nAND\nis_self_signed equals true\nAND\n'
+            f'validity_not_after greater_than "{now}"',
         "JA4X: Sliver / Havoc C2 certificates, still valid": 'ja4x in ["000000000000_4f24da86fad6_bf0f0589fc03", '
                                                              '"000000000000_7c32fa18c13e_bf0f0589fc03"]\nAND\n'
                                                              f'validity_not_after greater_than "{now}"',

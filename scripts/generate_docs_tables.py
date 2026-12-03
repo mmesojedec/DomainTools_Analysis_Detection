@@ -210,6 +210,8 @@ LISTS = [
      "Certificate inputs: their SANs are never turned into targets"),
     ("core.intel_data", "KNOWN_JA4X", "Known C2 and malware JA4X fingerprints",
      "Known C2 Certificate Fingerprint (JA4X), the JA4X tab of SSL/TLS"),
+    ("core.intel_data", "KNOWN_C2_SUBJECTS", "Known C2 default certificate subjects",
+     "Known C2 Certificate Subject, the certificate flags (Certificate profile)"),
     ("core.intel_data", "DUAL_USE_JA4X", "Dual-use tool JA4X fingerprints",
      "Dual-Use Tool Certificate Fingerprint (JA4X), the JA4X tab of SSL/TLS"),
     ("core.intel_data", "DEVICE_JA4X", "Network device JA4X fingerprints",

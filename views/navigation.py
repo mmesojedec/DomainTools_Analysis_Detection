@@ -23,6 +23,7 @@ SECTIONS = {
     "DNSDB": (PageSpec("dnsdb_search", "DNSDB", ":material/saved_search:"),),
     "Runs": (PageSpec("recent", "Runs", ":material/schedule:"),),
     "Overview": (PageSpec("summary", "Summary", ":material/dashboard:"),
+                 PageSpec("threat_profile", "Threat profile", ":material/travel_explore:"),
                  PageSpec("profile", "Domain profile", ":material/domain:"),
                  PageSpec("cert_profile", "Certificate profile", ":material/badge:"),
                  PageSpec("ip_profile", "IP profile", ":material/lan:"),

@@ -41,7 +41,7 @@ origin network, VPNDB verdict), hostnames, record types, alert severities and de
 | **CertsQL** | *CertsQL*: find certificates with a CertsQL query, then analyze the domains and IPs they name |
 | **DNSDB** | *DNSDB*: search DNSDB by name, wildcard, IP, CIDR, regex or glob, with the query, dnsdbq and a DNSDB Scout link shown first; then analyze the domains and IPs in the records |
 | **Runs** | Three tabs: *Recent runs* (the newest saved runs as a timeline, cards or a table), *Compare & trends* (run details, comparisons, trends, one domain across runs, watched lists, manage runs) and *Indicator Sightings* (every saved run and offline dataset where one indicator was observed); see [Runs and Indicator Sightings](#runs-and-indicator-sightings) |
-| **Overview** | *Summary* · *Domain profile* · *Certificate profile* · *IP profile* · *Alerts* |
+| **Overview** | *Summary* · *Threat profile* · *Domain profile* · *Certificate profile* · *IP profile* · *Alerts* |
 | **Infrastructure** | *DNS & Hosting* · *VPNDB* · *Tor network* · *BGP* · *CNAME Chains* · *DNS resolution* · *Certificates* |
 | **Hunt** | *Hunt map* (tabs *This hunt*, *Combined hunts*, *All investigations*, *All pivots*) · *Hostname Inventory* · *Subdomain Triage* · *Domain similarity* |
 | **Evidence** | Two tabs: *Records* (the raw records) and *Lookup queries* (every lookup as a query and command) |
@@ -617,6 +617,45 @@ The detections built on the chains (dangling CNAME, takeover-prone service, dyna
 retargeted CNAME, long chain / loop, CNAME target shared by several analyzed domains) are explained in
 [CNAME chains](USER_GUIDE.md#cname-chains) in the User Guide. The service lists are in `core/intel_data.py`.
 
+#### Threat profile
+
+The **Threat profile** page (*Overview*, after Summary) answers *what do we know about this one value?* on one screen, from
+the loaded run only (no lookup). Type the value in **Profile of**, or in the search box at the right end of the status
+line of every data page (next to *Targets* and *Data sources*); Enter opens the page on it.
+
+- **What you can type**: a domain or hostname, an IP, a prefix (`45.150.167.0/24`: a prefix the run has, else the
+  run's IPs inside it), a network (`AS201106` or `201106`), a certificate SHA-1 / SHA-256, a JA4X, a public key hash,
+  a name server or mail server, a tracker code (`GA4: G-…`), a registrar or a registration email domain. Case does not
+  matter. Part of a value (`namesilo`) lists the values that contain it; pick one. A value the run does not have
+  offers *Search in DNSDB*, *Search in CertsQL* (`ja4x` / `sha256 equals …`) or *Analyze it (new run)*: nothing is
+  sent until you press Search or Analyze there.
+- **The verdict strip**: the value, what it is and its note (a network's name, an IP's VPNDB verdict, a certificate's
+  CN), the alerts in the profile per severity, how many name the value itself, the worst finding; then tiles (highest
+  Iris risk score of the analyzed domains in the profile, analyzed domains, domains and names, IPs, certificates, first
+  and last seen) and a few plain lines (what is linked, when, VPNDB verdicts, routes announced without authorization).
+- **What is linked**: a graph with the value in the centre, what the run links to it on the inner ring (grouped by
+  kind) and what those link to on the outer ring. Links come from passive DNS (names, A / AAAA, NS, MX, CNAME), Domain
+  History (hosting IPs, name servers, redirects, tracker codes), certificates (the domains and hosts they name or are
+  served on, JA4X, public key, issuer), Iris Investigate (IPs and networks, name and mail servers, registrar,
+  registration email domains, trackers, redirects), BGP (IP → prefix → origin network, with its RPKI / IRR status) and
+  VPNDB (verdicts as notes). A CA or registrar, and a value linked to more than 40 others (a CDN address, a big DNS
+  host), is shown but not followed further. Analyzed domains have a ring in the colour of their worst alert. **Click a
+  node** to put it in the centre; earlier values stay as *Recent* chips above.
+- **Threat themes**: the alerts on the analyzed domains in the profile (and any alert whose triggering IOCs name the
+  value) grouped by category, with the worst severity and the findings.
+- **Next moves**: IP profile, Domain profile, Certificate profile, BGP, Certificates (JA4X) or Alerts, whichever fits
+  the value, and the searches outside the run.
+- **Linked values**: one card per kind (IPs, certificates, hostnames, networks...), with the values linked to the
+  centre (*Linked*) and those one step further (*Further*), each with its note (a certificate's CN, a network's name,
+  an IP's VPNDB verdict). Pick one to put it in the centre.
+
+**Threat profile** buttons open it from the other pages: the Domain and IP profiles' action rows, the Certificate
+profile (the certificate and its JA4X), Certificates → *JA4X & C2*, every IP card (BGP, VPNDB, DNS & Hosting), the
+BGP page's address tables, the Alerts page (the Triage inspector, and *Threat profile of* under a group's indicators).
+
+The page follows the results toolbar (analysis window, domains, record types), so a value outside the window has
+fewer links.
+
 #### IP profile
 
 The **IP profile** page (*Overview*) shows one IP address or CIDR range of the run, the way the Domain profile shows a
@@ -688,13 +727,25 @@ Summary. The Domain profile lists domains only: IP and CIDR targets are on the I
 
 #### Certificate profile
 
-The **Certificate profile** page (*Overview*) shows one certificate of the run, field by field. Pick a domain, an
-order and a certificate. Each certificate in the picker is tagged with how it covers the domain, whether it is valid
-now and whether the website serves it now, for example *[Apex · Valid · served now]*:
+The **Certificate profile** page (*Overview*) shows one certificate field by field. **Certificates from** picks the
+set it lists:
 
-- **Apex**: names the analyzed domain itself. **Wildcard**: only `*.domain`. **Subdomain**: only names under it.
+- **This run**: the certificates of the loaded analysis.
+- **CertsQL search**: every certificate the CertsQL page fetched, whether or not it names a domain or IP. A C2
+  server's self-signed certificate (subject and issuer *AsyncRAT Server*) names neither, so it would never reach a
+  run; here it gets the full profile.
+- **Looked up by SHA-256**: certificates fetched with **Look up a certificate by SHA-256** at the top of the page
+  (one Certificate API request each).
+
+The last two need no run: the page opens without an analysis when either has certificates. Then pick a domain, an
+order and a certificate. Each certificate in the picker is tagged with how it covers the domain, whether it is valid
+now and whether the website serves it now, for example *[Apex + Wildcard · Valid · served now]*:
+
+- **Apex**: names the analyzed domain itself. **Wildcard**: names `*.domain`. **Subdomain**: names a host under it.
+  A certificate can be several (a `*.domain` certificate that also names the domain is *Apex + Wildcard*).
 - **Valid**, **Not valid yet** or **Expired**, at the time you look.
-- **served now**: Iris Investigate lists it among the certificates on the domain's website today.
+- **served now**: Iris Investigate lists it among the certificates on the domain's website today, or the Certificate
+  Events API saw a host serving it in the 14 days before its serving hosts were looked up (*Where seen*).
 
 The **Order** is one of:
 
@@ -705,11 +756,17 @@ The **Order** is one of:
 - **Expiring soonest**: valid ones closest to expiry, then the most recently expired.
 - **Most severe flag**: what stands out most first.
 
-**Show** narrows the list to *Valid now*, *Expired*, *Served now*, *Apex* (names the domain itself), *Wildcard*
-(names \*.domain) or *Subdomain* (names a host under the domain, such as www.domain). A certificate can cover the
-domain in several ways: a \*.domain certificate that also names the domain is tagged *Apex + Wildcard* and shows under
-either pill. *Valid now* and *Expired* together show either one, as do several of *Apex*, *Wildcard* and *Subdomain*;
-the groups narrow each other. When nothing matches, the page says so and counts what each picked pill keeps. Changing the domain,
+Three filters narrow the list, each answering one question:
+
+- **Validity**: *Any*, *Valid now* or *Expired*.
+- **Served now only**: on the domain's website today.
+- **Covers the domain as (any of)**: *Apex* (names the domain itself), *Wildcard* (names \*.domain), *Subdomain*
+  (names a host under the domain, such as www.domain). A certificate can cover the domain in several ways: a
+  \*.domain certificate that also names the domain is tagged *Apex + Wildcard* and shows under either. Picking several
+  shows a certificate that is any of them; picking none shows all.
+
+The filters narrow each other, and a line under them says what is shown (*Showing 3 of 12 certificates: valid now ·
+Apex or Wildcard*). When nothing matches, the page says so and counts what each picked filter keeps. Changing the domain,
 order or filter opens the list's first certificate. The page reads certificate dates in every form the sources give
 them: ISO text from the Certificate API, and YYYYMMDD text or numbers from Iris Investigate and Domain History. When
 several sources list the same certificate, it keeps the richest row.
@@ -729,13 +786,18 @@ below.
   flag, its domains and sources.
 - **Flags**: what stands out, most severe first. The checks cover:
   - JA4X on a built-in C2 list, or a code-generated layout;
+  - a C2 tool's default subject: common name or issuer *AsyncRAT Server* or *EASport Games* (Coyote), or PupyRAT's
+    subject (unit *CONTROL* with a random 10-letter organization) (Reference → Built-in lists);
   - self-signed;
   - weak key (RSA under 2048, EC under 256), SHA-1 or MD5 signature;
   - CA:TRUE on a host certificate;
   - expired, expiring within 14 days, or not valid yet;
-  - longer than the 398-day limit for publicly trusted certificates, or very short;
+  - longer than the CA/Browser Forum limit for publicly trusted certificates on its issue date (398 days from
+    2020-09-01, 200 from 2026-03-15, 100 from 2027-03-15, 47 from 2029-03-15), or very short;
   - publicly trusted without embedded SCTs;
   - code-signing or "any" extended key usage;
+  - key usage without digital signature on a certificate that is not a CA: modern TLS needs the server to sign, and
+    public CAs always allow it, so this points to a tool-made certificate;
   - wildcard, more than 50 SANs, or IP addresses in the SANs;
   - a public key reused by other certificates.
 
@@ -744,14 +806,17 @@ below.
 - **Anatomy**: every field of the certificate in one view, from top to bottom:
   - **Trust flow and verdict**: the issuer that signs it, the certificate, how many names it covers; the most severe
     flag; and the tags (Apex, Valid, served now, how many of the 40 fields are filled).
-  - **Field fingerprint**: one cell per X.509 field, section by section: filled, empty, or in the colour of its flag.
+  - **Field fingerprint**: one cell per X.509 field, section by section: filled, empty, or in the colour of its most
+    severe flag. Each flagged cell is numbered, and the list under the strip names it (section and field), its
+    severity and the finding, worst first; a key says what each colour means (Critical: a known attack tool; High: no
+    public CA issues it, or breakable crypto; Medium: breaks a rule or unusual; Low: worth knowing).
     Hover a cell for its value. Two certificates from the same tool or CA look alike here.
   - **Shape and issuer baseline**: the certificate's family ID and shape (for example *S-079e19 · YE2 · ecdsa 256 ·
     48–100 d · 9 ext + CT · 2 names, wildcard*), how many certificates of the run share it and across how many
     analyzed domains. Under it, each trait next to what its issuer usually has in the run: *usual*, *differs*, *rare*
     (flagged) or *too few* (fewer than 5 of the issuer's certificates know it).
   - **Validity**: a timeline from issuance to expiry with *now* on it, the days left and how much of its life is
-    used. A certificate valid longer than 398 days shows where the limit falls.
+    used. A certificate valid longer than the limit of its issue date (200 days for one issued from 2026-03-15) shows where the limit falls.
   - **Key strength**: the key as security bits (RSA 2048 ≈ 112, EC 256 ≈ 128), from broken to strong.
   - **One card per section** (subject, issuer, validity, public key, extensions, subject alternative names,
     signature and fingerprints), with how many of its fields are filled and a coloured edge when one is flagged.
@@ -840,6 +905,39 @@ Shapes, families and anomalies are worked out once for the run's certificates an
 this tab, the alerts, the report and the export, so clicking around does not redo them. They are worked out again
 only when the certificates change (another run, other selected domains or another analysis window). The first time
 on a run with thousands of certificates takes a few seconds; after that a click takes well under a second.
+
+#### Shared-certificate clusters
+
+A certificate authority checks control of every name on a certificate before it issues it, so the registered domains
+(eTLD+1) on one certificate were in one requester's hands. The Certificates page's **Shared certificates** tab links
+every certificate's registered domains and follows the links across certificates: certificates {a, b} and {b, c} put
+a, b and c in one **cluster**, with an ID such as *K-4e7880ee* that stays the same for the same domains. This is the
+method of Infoblox's *Connecting dots with SSL certificates* (2026).
+
+Left out, because they link unrelated customers rather than one operator:
+
+- certificates naming a shared CDN or platform host (the same list certificate inputs skip: Cloudflare, Fastly,
+  Akamai, Azure CDN, CloudFront, Heroku, Google user content);
+- certificates naming more than 20 registered domains (bulk and shared-hosting certificates; change the number above
+  the table);
+- IP addresses in the names.
+
+The table lists each cluster with its **risk**, domains, certificates, flagged domains, leads, bridges and first and
+last issue time, the most flagged first:
+
+- **Flagged**: analyzed domains whose Unified Risk Score is at least the High-Risk Score Cutoff (Settings → Detection
+  thresholds, 70 by default). **Risk** follows the flagged share: High from 50%, Medium from 20%, Low below.
+- **Leads**: domains in a cluster with flagged ones that are neither flagged nor analyzed in this run. They share
+  certificates with risky domains ("guilt by association"): leads to check, not verdicts. *Analyze the leads* starts a
+  run on up to 100 of them, linked to this one (Hunt → Hunt map).
+- **Bridges**: a domain or certificate whose removal splits the cluster. A reseller's or hosting provider's
+  certificate often shows up as one, so check the bridges before trusting a large cluster. A cluster without bridges
+  is held together by redundant links, which makes one operator more likely.
+
+Pick a cluster to read a short description, see it as a graph (circles: registered domains, red when flagged and green
+when analyzed; triangles: the certificates linking them; bridges larger), list its certificates and open one in the
+Certificate profile. The clusters use the run's certificates, the ones found for the analyzed domains; search CertsQL
+for a cluster's domains to grow it further.
 
 The Certificates page's **Field breakdown** tab looks at every certificate field by field. For each field it shows how
 often it is filled, how many distinct values it has, the most common one, and the **rare values** only one
@@ -1654,8 +1752,10 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    The examples include a domain and its subdomains, brand look-alikes on new certificates, login hostnames from free
    CAs, certificates expiring in the next 30 days, key reuse (same public key), self-signed certificates, weak RSA
    keys, long validity, non-CA certificates with critical basic constraints, brand names not issued to the brand,
-   DV policy without a subject organization, and two JA4X hunts: Sliver / Havoc C2 certificates and the Cobalt
-   Strike default certificate. Their dates are counted from today.
+   DV policy without a subject organization, two JA4X hunts (Sliver / Havoc C2 certificates and the Cobalt Strike
+   default certificate) and three C2 default certificates by subject: AsyncRAT (*AsyncRAT Server* as subject and
+   issuer), the Coyote banking trojan (*EASport Games*) and PupyRAT (self-signed, unit *CONTROL*; check its
+   organization is 10 random letters). Their dates are counted from today.
 
 2. The page checks the query against the CertsQL field catalog before you search, and names the problem and the
    allowed operators. The API would answer each of these with *HTTP 400*:
@@ -1765,11 +1865,18 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
 | Tab | Shows |
 | --- | --- |
 | Domains | Registered domains the certificates name (SAN DNS, or the common name when a certificate has no SANs), with how many certificates name each and how many hostnames they have. Shared CDN names (Cloudflare SNI, Akamai, Fastly, …) are left out. The most named are ticked; *Tick* buttons change that |
-| IPs | Public IPs in the certificates' SANs, to analyze as IP targets |
+| IPs | Public IPs in the certificates' SANs, to analyze as IP targets. **Find the IPs serving them** looks up the hosts the Certificate Events API saw serving the used certificates (one request per certificate, 10 per click) and adds their public IPs with *Via: Served* |
 | Hostnames | Every hostname, wildcards included, with its registered domain. Analyzing a domain covers all of its subdomains |
-| Certificates | Each certificate: common name, SANs, issuer, validation level, validity dates and days, key, self-signed flag, SHA-256, public key SHA-256 and JA4X (empty until the API returns it). Untick **Use** to leave a certificate's names out of the Domains, IPs and Hostnames tabs |
+| Certificates | Each certificate: common name, SANs, issuer, validation level, validity dates and days, key, self-signed flag, SHA-256, public key SHA-256 and JA4X (empty until the API returns it). Untick **Use** to leave a certificate's names out of the Domains, IPs and Hostnames tabs. **Look at one certificate** → **Open in Certificate profile** opens any of them there (Certificates from: CertsQL search), no run needed |
 | Breakdown | Tiles over the certificates ticked Use: how many, issuers, median validity, DV / OV / EV split, self-signed, expired, expiring in 30 days and short-lived (10 days or less). Charts: certificates issued per month, expiring per month, validity length classes, names (SANs) per certificate with the wildcard count, the top IPs named in SANs, and the top issuers, validation levels, keys and domains; with **Fields** picked, a chart of each field's most common values under *Selected fields* |
+| Collection | Every fetched certificate in the Certificates page's views, without a run: overview, validity and keys, JA4X and C2, self-signed, issuers and policies, key reuse, families and anomalies, shared certificates, field breakdown |
 | Raw JSON | The certificate records as received, with a download |
+
+**Certificates that name no domain or IP.** A search such as AsyncRAT's default certificate
+(`subject_common_name equals "AsyncRAT Server"`) finds certificates whose names are a tool's, not a host's, so the
+Domains and IPs tabs stay empty. A box above the tabs says so and offers two ways on: open one in the Certificate
+profile (Certificates tab) for every field, its flags, connections and related certificates; or **Find the IPs
+serving them**, which adds the IPs seen serving the certificates to the IPs tab, to analyze like any other IP.
 
 With **Fields** picked, each picked field is a column in every tab. On Certificates it holds that certificate's
 values. On Domains, IPs and Hostnames it holds the values of the certificates (ticked *Use*) that name the row, most
@@ -1821,9 +1928,19 @@ IP profile (the address or range).
 
    The page checks the search before it is sent and says what DNSDB would refuse: a `*` a lookup cannot take (use
    glob), a regex that does not parse or uses a back-reference, a DNSSEC type in Flexible Search, a type Flexible
-   Search does not index on record values, an IP that is not an address / CIDR / range, raw values that are not hex,
-   a window that ends before it starts. Tips appear under it: a glob that does not end with `.` or `*` (DNSDB names end
-   with a dot), a regex with no `^` or `$` (it matches anywhere in a name).
+   Search does not index on record values, raw values that are not hex, a window that ends before it starts, and:
+   - **IP addresses**: a value written like an address (digits and dots, or hex and colons) is an *RData: IP* search
+     even when mistyped, and the page says what is wrong: an empty part (`5.5.5..5`), a part over 255 (`256.1.1.1`),
+     3 parts instead of 4 (`1.2.3`), a leading zero, a prefix length out of range (`/33`), a range end that is not an
+     address, an invalid IPv6 address. An address typed as an *RRset: name* search says to use *RData: IP*;
+   - **Names** (RRset and RData name lookups): an empty label (`bad..com`), a label over 63 characters, a name over
+     253, a character a DNS name cannot have (a space, `@`, …), a name ending in a number (`example.123`).
+
+   Tips appear under it: whether the name is an **apex** domain (its own records only: `*.name` adds every name under
+   it) or a **subdomain** (and of which domain, to look that up instead); a public suffix (`co.uk`), a name with no dot,
+   a name with no known top-level domain (a typo?), a label starting or ending with a hyphen; an address that is not
+   public (private, loopback, reserved: few records expected); a glob that does not end with `.` or `*` (DNSDB names
+   end with a dot); a regex with no `^` or `$` (it matches anywhere in a name).
 3. On the right, **The same search outside the app** says in one sentence what the search asks, and shows it as:
    - **curl**: the DNSDB v2 request, the key read from `$DNSDB_API_KEY` (`-g` so curl leaves `[ ]` in a glob alone);
    - **dnsdbq**: the `dnsdbq` command for a lookup (`-r`, `-n`, `-i`, `-R`, `-N`, with `-b`, `-t`, `-l`, `-A`, `-B`,
@@ -1854,11 +1971,31 @@ The caption under *Search type* then reads *Auto per line* with how many lines g
 or applies the type you pick to every line. **Every name under each domain (`*.domain`)** looks each plain domain up
 with its subdomains. The form's options (record type, limit, time window, aggregation) apply to every line; the
 bailiwick only to RRset lines, *Search in* and *Exclude* only to Flexible Search lines. **Search** is off (it runs one
-value at a time); the right side shows **N searches** as a table: each line's value as sent, its search type and
-its own **Open in DNSDB Scout** link. A line DNSDB would refuse (or one Scout has no form for) has an empty cell
-there, and a *Problem* column says why (the column only appears when a line has one). Under the table, **All commands
-and links** (open) has the same switch as for one value: all the **curl**, **dnsdbq** or **dnsdbflex** commands, or
-all the **Scout share links**, ready to copy (lines with no dnsdbflex form, such as IPs, are counted and left out).
+value at a time); the right side shows **N searches** as a table: each line's value as sent, its search type, its
+**Kind** (*Apex*, *Subdomain of example.com*, *Every name under example.com*, *Public suffix*, *IPv4*, *IPv4 (not
+public)*, *Range /24 (256 addresses)*, …) and its own **Open in DNSDB Scout** link. A line DNSDB would refuse (or one
+Scout has no form for) has an empty cell there, and a *Problem* column next to its search type says why (the column
+only appears when a line has one); the left side lists the lines to fix. Under the table, **All commands and links**
+(open) has the same switch as for one value: all the **curl**, **dnsdbq** or **dnsdbflex** commands, or all the
+**Scout share links**, ready to copy. Lines with a problem (such as `5.5.5..5`) are left out and counted.
+
+**Why IPs are missing from the dnsdbflex list.** dnsdbflex runs DNSDB *Flexible Search*, which matches names or record
+values by regex or glob. It has no IP address search and no raw (hex) search, so an *RData: IP* line has a curl
+command (`lookup/rdata/ip/…`) and a dnsdbq command (`dnsdbq -i …`) but no dnsdbflex command. This is by design, not
+an error. With dnsdbflex selected, a note names the lines not in the list, and with *Label each line* on they are
+listed at the end as `#` comments (a shell ignores them, so the list still pastes safely):
+
+```text
+# domain.co.uk · RRset: name
+dnsdbflex --glob domain.co.uk. -s rrnames -l 5000
+
+# Not in dnsdbflex: use curl or dnsdbq for these 2 line(s)
+#   1.1.1.1 · RData: IP: dnsdbflex has no IP search (Flexible Search does not index addresses)
+#   2.2.2.2 · RData: IP: dnsdbflex has no IP search (Flexible Search does not index addresses)
+```
+
+An *RData: name* line with a record type Flexible Search does not index on values (A, AAAA, …) is left out the same
+way.
 With **Label each line** (on) each entry sits under a `# value · search type` line, a blank line apart:
 
 ```text

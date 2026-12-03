@@ -351,6 +351,12 @@ RULE_CATALOG = {
                                                 "The certificate was generated the way that tool generates its own. "
                                                 "Other certificates built with the same fields match too, so confirm "
                                                 "with the certificate (self-signed, default names, the IP's ports)."),
+    "Known C2 Certificate Subject": ("High", "T1588.002 (Obtain Capabilities: Tool)",
+                                     "The certificate's common name or issuer is the default of a C2 framework's or "
+                                     "malware's own certificate (AsyncRAT Server, EASport Games for Coyote), or its "
+                                     "subject has PupyRAT's pattern (unit CONTROL, a random 10-letter organization).",
+                                     "The operator left the tool's default certificate in place. Confidence is High "
+                                     "when it is also self-signed."),
     "Dual-Use Tool Certificate Fingerprint (JA4X)": ("Medium", "T1572 (Protocol Tunneling)",
                                                      "The certificate's JA4X is on the built-in list of dual-use tools "
                                                      "(e.g. SoftEther VPN).",
@@ -448,7 +454,7 @@ RULE_CATALOG = {
         "A final certificate with embedded SCTs from fewer CT logs than Chrome's and Apple's CT policy asks: 2 up to 180 days of validity, 3 beyond.",
         "Browsers reject it, so it was not meant for ordinary visitors, or it was made by hand to look CT-logged."),
     "Unusual Certificate Fields": ("Medium", "T1587.003 (Develop Capabilities: Digital Certificates)",
-        "CA-issued certificate with a serial of 2 bytes or less, extended key usage without server authentication, or a default subject (Internet Widgits, Some-State, ...).",
+        "CA-issued certificate with a serial of 2 bytes or less, extended key usage without server authentication, key usage without digital signature, or a default subject (Internet Widgits, Some-State, an organization of exactly Acme Co, ...).",
         "Fields that tools set and public CAs never do point to a hand-made or tool-made certificate."),
     "Possible Domain Hijack": ("High", "T1584.001 (Compromise Infrastructure: Domains)",
         "DomainTools Proximity of 90 or more while Malware, Phishing and Spam are all 30 or less, on a domain at least 365 days old whose IP network (not a CDN), name server provider, registrar or registrant changed in the last 90 days (thresholds on Settings).",

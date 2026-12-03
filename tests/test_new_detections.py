@@ -224,3 +224,38 @@ def test_query_watch_reports_only_new_domains(monkeypatch):
     assert qw.check_watch("actor", ["c.com"])[0] == []
     qw.remove_watch("actor")
     assert qw.list_watches() == []
+
+
+def test_known_c2_subjects_and_key_usage():
+    from core import cert_profile as cp
+    from core.cert_utils import key_usage_without_signature, known_c2_subject
+    asyncrat = _cert(**{"Common Name": "AsyncRAT Server", "Issuer": "AsyncRAT Server", "Issuer Org": "",
+                        "Is Self Signed": True})
+    alerts = detect_threat_flags(pd.DataFrame(), {"risk_score": 0}, ssl_df=pd.DataFrame([asyncrat])).alerts
+    row = alerts[alerts["Threat Type"] == "Known C2 Certificate Subject"].iloc[0]
+    assert row["Severity"] == "High" and "AsyncRAT" in row["Threat Logic"] and row["Confidence"] == "High"
+    assert known_c2_subject({"Common Name": "easport games"})[0] == "Coyote banking trojan"
+    assert known_c2_subject({"Subject DN": "C=US, OU=CONTROL, O=xKpqWmzRta, CN=x"})[0].startswith("PupyRAT")
+    assert known_c2_subject({"Subject DN": "OU=CONTROL, O=Acme Corp"}) is None
+    assert known_c2_subject({"Common Name": "AsyncRAT Server Pro"}) is None
+    assert "Critical" in set(cp.flags(asyncrat)["Severity"])
+    # key usage: digital signature missing on a leaf, not on a CA; an empty list says nothing
+    assert key_usage_without_signature({"Key Usage": ["key_encipherment", "data_encipherment"]})
+    assert key_usage_without_signature({"Key Usage": "['Key Encipherment']"})
+    assert not key_usage_without_signature({"Key Usage": ["digital_signature", "key_encipherment"]})
+    assert not key_usage_without_signature({"Key Usage": ["key_cert_sign"], "Basic Constraints": {"is_ca": True}})
+    assert not key_usage_without_signature({"Key Usage": []})
+    odd = _cert(**{"Key Usage": ["key_encipherment"]})
+    assert "Key Usage" in set(cp.flags(odd)["Field"])
+    found = detect_threat_flags(pd.DataFrame(), {"risk_score": 0}, ssl_df=pd.DataFrame([odd])).alerts
+    assert "digital signature" in found[found["Threat Type"] == "Unusual Certificate Fields"].iloc[0]["Threat Logic"]
+
+
+def test_acme_co_default_subject_is_matched_whole():
+    def unusual(**extra):
+        return "Unusual Certificate Fields" in types(detect_threat_flags(pd.DataFrame(), {"risk_score": 0},
+                                                                         ssl_df=pd.DataFrame([_cert(**extra)])))
+    assert unusual(**{"Subject Org": "Acme Co"})
+    assert unusual(**{"Subject DN": "O=Acme Co, CN=www.a.com"})
+    assert not unusual(**{"Subject Org": "Acme Corp"})
+    assert not unusual(**{"Subject DN": "O=Acme Corporation, CN=www.a.com"})

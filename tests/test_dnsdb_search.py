@@ -173,7 +173,9 @@ def test_page_with_several_values_shows_links_not_search():
     assert table["Value"].tolist()[0] == "83.228.209.234" and "Problem" not in table   # no problem: no column
     assert [e.label for e in at.expander] == ["All commands and links (5 lines)"]   # commands below the table
     at.button_group(key="dnsdb_search_show").set_value("dnsdbflex").run()
-    assert any("1 of 5 lines have no dnsdbflex form" in c.value for c in at.caption)
+    assert any("1 of 5 lines are not in the dnsdbflex list" in i.value and "`83.228.209.234`" in i.value
+               for i in at.info)
+    assert any("# Not in dnsdbflex" in c.value and "#   83.228.209.234 · RData: IP" in c.value for c in at.code)
     assert any("# xwfa3ak.cc · RRset: name\ndnsdbflex --glob xwfa3ak.cc." in c.value for c in at.code)
     at.toggle(key="dnsdb_search_labels").set_value(False).run()
     assert any(c.value.startswith("dnsdbflex --glob xwfa3ak.cc.") for c in at.code)
@@ -219,3 +221,58 @@ def test_listing_names_each_entry():
     assert flex.count("# ") == 4 and "83.228.209.234" not in flex   # an IP has no dnsdbflex form
     bare = ds.listing(frame, "Scout link", labels=False).splitlines()
     assert len(bare) == 5 and all(line.startswith("https://scout.dnsdb.info/") for line in bare)
+
+
+@pytest.mark.parametrize("typed,reason", [
+    ("5.5.5..5", "empty part"), ("256.1.1.1", "over 255"), ("1.2.3", "3 parts"), ("1.2.3.4/33", "prefix length"),
+    ("1.2.3.4-1.2.3.300", "over 255"), ("2001:db8:::1", "IPv6"), ("010.0.0.1", "leading zero")])
+def test_a_mistyped_ip_is_an_ip_search_with_a_reason(typed, reason):
+    assert ds.detect(typed) == "rdata_ip"
+    issues = ds.problems(ds.Search(mode="rdata_ip", value=typed))
+    assert issues and reason in issues[0]
+    assert ds.problems(ds.Search(value=typed))   # as a name lookup too
+
+
+@pytest.mark.parametrize("typed,reason", [
+    ("bad..com", "empty label"), ("exa mple.com", "character"), ("example.123", "ends in a number"),
+    ("a" * 64 + ".com", "at most 63"), ("*.", "after the wildcard")])
+def test_names_that_cannot_be_dns_names(typed, reason):
+    issues = ds.problems(ds.Search(value=typed))
+    assert issues and reason in issues[0]
+
+
+def test_apex_subdomain_and_other_kinds():
+    kind = {v: ds.scope_text(ds.Search(mode=ds.detect(v), value=v)) for v in
+            ["domaintools.com", "www.domaintools.com", "*.domaintools.com", "www.domaintools.*", "co.uk",
+             "localhost", "example.c0m", "1.1.1.1", "10.0.0.1", "192.168.1.0/24", "5.5.5..5"]}
+    assert kind == {"domaintools.com": "Apex", "www.domaintools.com": "Subdomain of domaintools.com",
+                    "*.domaintools.com": "Every name under domaintools.com", "www.domaintools.*": "Names starting with",
+                    "co.uk": "Public suffix", "localhost": "Single label", "example.c0m": "Unknown TLD",
+                    "1.1.1.1": "IPv4", "10.0.0.1": "IPv4 (not public)", "192.168.1.0/24": "Range /24 (256 addresses)",
+                    "5.5.5..5": ""}
+    assert "apex domain" in ds.notes(ds.Search(value="domaintools.com"))[0]
+    assert "subdomain of `domaintools.com`" in ds.notes(ds.Search(value="www.domaintools.com"))[0]
+    assert "hyphen" in ds.notes(ds.Search(value="-x.com"))[0]
+    assert "not a public address" in ds.notes(ds.Search(mode="rdata_ip", value="10.0.0.1"))[0]
+    assert ds.problems(ds.Search(value="1.1.1.1")) == ["This is an IP address: use *RData: IP*."]
+
+
+def test_lines_with_a_problem_are_left_out_of_the_commands():
+    values = ds.split_values("1.1.1.1\n2.2.2.2\ndomaintools.com\n5.5.5..5")
+    frame = ds.batch_frame(ds.expand(ds.Search(), values))
+    assert frame["Search"].tolist() == ["RData: IP", "RData: IP", "RRset: name", "RData: IP"]
+    assert frame["Kind"].tolist() == ["IPv4", "IPv4", "Apex", ""]
+    assert "empty part" in frame["Problem"][3]
+    text = ds.listing(frame, "curl")
+    assert text.count("curl ") == 3 and "5.5.5..5" not in text
+
+
+def test_flex_gaps_name_the_ip_lines():
+    values = ds.split_values("1.1.1.1\n2.2.2.2\n5.5.5.5\ndomain.co.uk\ndt.c.uk\n5.5.5..5")
+    frame = ds.batch_frame(ds.expand(ds.Search(), values))
+    gaps = ds.flex_gaps(frame)
+    assert [g[0] for g in gaps] == ["1.1.1.1", "2.2.2.2", "5.5.5.5"]   # the mistyped one is a problem, not a gap
+    assert "no IP search" in gaps[0][2]
+    text = ds.gaps_text(gaps)
+    assert all(line.startswith("#") for line in text.splitlines()) and "5.5.5.5 · RData: IP" in text
+    assert ds.listing(frame, "dnsdbflex").count("dnsdbflex --glob") == 2

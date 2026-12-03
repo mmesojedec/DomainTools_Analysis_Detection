@@ -46,7 +46,7 @@ GATE_EXEMPT_RULES = frozenset({
     "Dangling NS Record (Zone Takeover Risk)", "Dangling MX Record (Mail Interception Risk)",
     "Dangling SPF Include (Mail Spoofing Risk)", "CNAME to Lapsed Domain (Takeover Risk)",
     "Unauthorized CA Certificate Issuance (CAA Breach)", "Wildcard Issuance Forbidden by CAA Policy",
-    "Known C2 Certificate Fingerprint (JA4X)", "Code-Generated Certificate Layout (JA4X)",
+    "Known C2 Certificate Fingerprint (JA4X)", "Known C2 Certificate Subject", "Code-Generated Certificate Layout (JA4X)",
     "Possible Domain Hijack", "Benign-Looking Domain in Malicious Neighborhood",
 })
 

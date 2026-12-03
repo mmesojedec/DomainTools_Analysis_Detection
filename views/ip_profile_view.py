@@ -148,7 +148,9 @@ def _actions(ds, address):
     from views.certsql_view import QUERY_KEY as CERTSQL_KEY  # the query pages import the profiles' helpers
     from views.irisql_view import QUERY_KEY as IRISQL_KEY
     from views.recent_view import open_sightings
+    from views.threat_profile_view import open_button as open_threat
     with st.container(horizontal=True, vertical_alignment="center"):
+        open_threat(address, key="ipp_threat")
         if st.button("Where else seen", key="ipp_seen", icon=":material/visibility:", type="tertiary",
                      help="Runs → Indicator Sightings for this address (local files, no API query)"):
             open_sightings(address)

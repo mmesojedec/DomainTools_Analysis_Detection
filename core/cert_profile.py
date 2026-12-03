@@ -14,7 +14,14 @@ from datetime import datetime
 import pandas as pd
 
 from core import ja4x
-from core.cert_utils import is_weak_public_key, publicly_trusted
+from core.cert_utils import (
+    cabf_limit_text,
+    cabf_max_validity,
+    is_weak_public_key,
+    key_usage_without_signature,
+    known_c2_subject,
+    publicly_trusted,
+)
 from core.intel_data import SEVERITY_RANK
 
 # (section, [(label, column)]) in the order of the certificate's own structure
@@ -39,7 +46,7 @@ FIELD_GROUPS = [
                                     ("Self-signed", "Is Self Signed")]),
 ]
 FIELDS = [(section, label, column) for section, fields in FIELD_GROUPS for label, column in fields]
-CA_BROWSER_MAX_DAYS = 398       # CA/Browser Forum limit for publicly trusted TLS certificates
+CA_BROWSER_MAX_DAYS = 398       # the longest validity the CA/Browser Forum allowed since 2020-09-01 (cert_utils has the schedule)
 SHORT_DAYS = 7                  # shorter: a throwaway or automation-made certificate
 SAN_SPRAWL = 50                 # more SANs: a shared (CDN / hosting) or bulk certificate
 EXPIRY_DAYS = 14
@@ -306,6 +313,9 @@ def flags(cert, now=None, related=None):
             f"JA4X matches {known[0]} ({ja4x.KIND_LABELS.get(known[1], known[1])})")
     elif value and ja4x.generated_layout(value):
         add("High", "JA4X", "JA4X shows a code-generated layout (empty issuer): no certificate authority issues this")
+    subject = known_c2_subject(cert)
+    if subject:
+        add("Critical", subject[1], f"{subject[1]} is the default of {subject[0]}'s own certificate")
     if _bool(cert.get("Is Self Signed")):
         add("High", "Is Self Signed", "Self-signed: no certificate authority vouches for it")
     algo = text(cert.get("Public Key Algo"))
@@ -330,9 +340,9 @@ def flags(cert, now=None, related=None):
     days = (end - start).days if pd.notna(start) and pd.notna(end) else pd.to_numeric(cert.get("Duration"),
                                                                                        errors="coerce")
     trusted = publicly_trusted(cert)
-    if pd.notna(days) and days > CA_BROWSER_MAX_DAYS and trusted:
-        add("Medium", "Duration", f"Valid {int(days)} days, longer than the {CA_BROWSER_MAX_DAYS}-day limit for "
-                                  "publicly trusted certificates")
+    limit = cabf_max_validity(start)
+    if pd.notna(days) and limit and days > limit and trusted:
+        add("Medium", "Duration", f"Valid {int(days)} days, longer than the {cabf_limit_text(start)}")
     elif pd.notna(days) and days > CA_BROWSER_MAX_DAYS * 2 and not trusted:
         add("Low", "Duration", f"Valid {int(days)} days (private or self-made certificates often run for years)")
     elif pd.notna(days) and 0 <= days < SHORT_DAYS:
@@ -340,6 +350,9 @@ def flags(cert, now=None, related=None):
     if trusted and "Has Embedded SCTs" in cert and not _empty(cert.get("Has Embedded SCTs")) \
             and not _bool(cert.get("Has Embedded SCTs")) and not _bool(cert.get("Is Precertificate")):
         add("Medium", "Has Embedded SCTs", "Publicly trusted but without embedded SCTs (not logged in CT before issuance)")
+    if key_usage_without_signature(cert):
+        add("Medium", "Key Usage", "Key usage without digital signature: modern TLS needs the server to sign, and public "
+                                   "CAs always allow it; tools that make their own certificates may not")
     eku = text(cert.get("Extended Key Usage")).lower()
     if "code signing" in eku or "codesigning" in eku or "any extended key usage" in eku:
         add("Medium", "Extended Key Usage", f"Unusual extended key usage for a web certificate: {text(cert.get('Extended Key Usage'))}")

@@ -335,6 +335,10 @@ def _render_group_details(members, ds, key):
                                                             "copies them all.")
         if values:
             st.code("\n".join(values), language=None, height=min(260, 26 * len(values) + 30))
+            from views.threat_profile_view import open_button as open_threat
+            picked = st.selectbox("Threat profile of", values, key=f"group_threat_pick::{key}",
+                                  help="Pick an indicator, then open everything the run links to it on one screen")
+            open_threat(picked, key=f"group_threat::{key}")
         else:
             st.caption("No pivotable indicator in the evidence.")
     with c_path:

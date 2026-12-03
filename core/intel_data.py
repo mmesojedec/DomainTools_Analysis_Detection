@@ -234,6 +234,15 @@ KNOWN_JA4X = {
     "7022c563de38_7022c563de38_0147df7a0c11": "AsyncRAT / QuasarRAT / BitRAT",
 }
 
+# Subject / issuer common names that C2 frameworks and malware put in their own default certificates (Hunt.io, "SSL
+# threat hunting with anomaly flags", 2025): matched whole and case-insensitively against the common name and the
+# issuer. PupyRAT's (subject unit CONTROL with a random 10-letter organization) is a pattern, in cert_utils. Editable;
+# verify before acting.
+KNOWN_C2_SUBJECTS = {
+    "asyncrat server": "AsyncRAT (default certificate)",
+    "easport games": "Coyote banking trojan",
+}
+
 # JA4X fingerprints of dual-use tools: legitimate software that attackers also run for tunnels and remote access.
 # Editable; verify before acting.
 DUAL_USE_JA4X = {
@@ -373,6 +382,7 @@ RULE_METADATA = {
     "Rapid Weaponization (Cert-to-DNS Gap)": ("Certificates", "Medium"),
     "Self-Signed Certificate Detected": ("Certificates", "High"),
     "Known C2 Certificate Fingerprint (JA4X)": ("Certificates", "Medium"),
+    "Known C2 Certificate Subject": ("Certificates", "Medium"),
     "Dual-Use Tool Certificate Fingerprint (JA4X)": ("Certificates", "Low"),
     "Network Device Default Certificate (JA4X)": ("Certificates", "Low"),
     "Code-Generated Certificate Layout (JA4X)": ("Certificates", "Low"),

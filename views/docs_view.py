@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import streamlit as st
 
 from config import BASE_DIR
+from views import nolinks
 
 DOCS_DIR = BASE_DIR / "docs"
 DOCS_PATH = "docs"   # the documentation page's URL path
@@ -239,6 +240,7 @@ def render_doc_page(key, slug=""):
         if kind == "mermaid":
             render_mermaid(body)
         else:
-            st.markdown(body)
+            with nolinks.trusted():          # the guides are app-written: their links stay links
+                st.markdown(body)
     st.divider()
     _render_neighbours([t for key in GUIDES for t in guides[key]], topic)

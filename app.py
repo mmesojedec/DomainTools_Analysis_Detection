@@ -99,6 +99,8 @@ from views.similarity_view import render_similarity_page
 from views.sources_view import render_data_sources
 from views.ssl_view import render_ssl_lens
 from views.summary_view import render_summary
+from views.threat_profile_view import PAGE as THREAT_PAGE
+from views.threat_profile_view import render_threat_profile, search_box
 from views.tor_page import render_tor_page
 from views.triage_view import render_triage_lens
 from views.vpndb_page import render_vpndb_page
@@ -633,6 +635,8 @@ def render_status_chip():
         elif origin.get("mode") == "live":
             st.caption(":material/check: Offline copy saved")
         navigation.link("sources", label="Data sources")
+        if st.session_state.get(CURRENT_PAGE_KEY) != THREAT_PAGE:   # that page has its own query box
+            search_box()
     if st.session_state.get(OFFLINE_SAVE_ERROR):
         st.error(f"Offline copy could not be saved: {st.session_state.pop(OFFLINE_SAVE_ERROR)}")
     if CTX.ds.host_focus:
@@ -781,9 +785,11 @@ PAGE_FUNCTIONS = {
     "certsql": render_certsql_page,
     "dnsdb_search": render_dnsdb_page,
     "recent": lambda: render_recent_page(CTX.timezone, page_history),
+    "threat_profile": data_page(lambda: render_threat_profile(CTX)),
     "summary": data_page(lambda: render_summary(CTX, lambda: render_window_banner(CTX.ds), _outside_window_slot)),
     "profile": data_page(lambda: render_profile(CTX)),
-    "cert_profile": data_page(lambda: render_cert_profile(CTX.ds, CTX.view.active)),
+    "cert_profile": lambda: (data_page(lambda: render_cert_profile(CTX.ds, CTX.view.active))() if CTX.ds is not None
+                             else render_cert_profile(None)),   # without a run: CertsQL results, SHA-256 lookups
     "ip_profile": data_page(lambda: render_ip_profile(CTX)),
     "alerts": data_page(page_alerts),
     "dns": data_page(page_dns),
@@ -792,7 +798,7 @@ PAGE_FUNCTIONS = {
     "tor": data_page(lambda: render_tor_page(CTX.ds)),
     "cname": data_page(lambda: render_cname_lens(CTX.ds, CTX.collected)),
     "resolver": data_page(lambda: render_resolver_lens(CTX.ds, CTX.collected)),
-    "certs": data_page(lambda: render_ssl_lens(CTX.ds, CTX.threats, CTX.thresholds)),
+    "certs": data_page(lambda: render_ssl_lens(CTX.ds, CTX.threats, CTX.thresholds, CTX.profiles)),
     "hostnames": data_page(lambda: render_hostname_lens(CTX.ds)),
     "triage": data_page(lambda: render_triage_lens(CTX.ds)),
     "similarity": data_page(lambda: render_similarity_page(CTX)),
@@ -808,7 +814,7 @@ PAGE_FUNCTIONS = {
 }
 
 
-TOOLBAR_PAGES = {"summary", "profile", "cert_profile", "ip_profile", "alerts", "dns", "vpndb", "bgp", "tor", "cname", "resolver", "certs", "hostnames", "triage",
+TOOLBAR_PAGES = {"threat_profile", "summary", "profile", "cert_profile", "ip_profile", "alerts", "dns", "vpndb", "bgp", "tor", "cname", "resolver", "certs", "hostnames", "triage",
                  "similarity", "hunt_tree", "sources", "evidence", "export"}   # results pages: the analysis window is in their toolbar
 
 

@@ -66,7 +66,10 @@ def render_ip_card(row, key, ds=None):
     ip = row["IP"]
     if key != "ipp":   # everywhere but on the IP profile itself: the way to the whole picture of the address
         from views.ip_profile_view import open_button
-        open_button(ip, label="Open in IP profile", key=f"{key}::ipcard_profile::{ip}")
+        from views.threat_profile_view import open_button as open_threat
+        with st.container(horizontal=True, vertical_alignment="center"):
+            open_button(ip, label="Open in IP profile", key=f"{key}::ipcard_profile::{ip}")
+            open_threat(ip, key=f"{key}::ipcard_threat::{ip}")
     tabs = st.tabs(TABS, key=f"{key}::ipcard::{ip}", on_change="rerun")
     with tabs[0]:
         _verdict(row, key)
