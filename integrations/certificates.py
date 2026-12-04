@@ -13,10 +13,11 @@ from config import (
     CERTSQL_PAGE_SIZE,
 )
 from core.cert_inputs import domain_search_query
+from core.certsql import describe_error
 from core.helpers import classify_targets, hostname_matches
 from integrations.cache import cached_fetch
 from integrations.credentials import CERT_API_MISSING, load_cert_api_key
-from integrations.http import FetchResult, describe_exception, describe_http_status, get_session
+from integrations.http import FetchResult, describe_exception, get_session
 
 CERT_API_BASE_URL = "https://api.domaintools.com/v1/certificates"
 PAGE_SIZE = 500            # Certificate Search: certificates per request (API maximum)
@@ -39,29 +40,15 @@ def _post(endpoint_path, payload, api_key):
     if resp.status_code == 404:
         return {}, None
     if not resp.ok:
-        return None, describe_http_status(resp.status_code) + _error_message(resp)
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        return None, describe_error(resp.status_code, body)
     try:
         return resp.json(), None
     except ValueError:
         return None, "Invalid JSON response"
-
-
-def _error_message(resp):
-    """': message (code)' from the API's error body ({"error": {"message", "code"}} or a 422 {"detail": [...]}), or ''."""
-    try:
-        body = resp.json()
-    except ValueError:
-        return ""
-    error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, dict) and error.get("message"):
-        code = str(error.get("code") or "")
-        return f": {error['message']}" + (f" ({code})" if code and code not in error["message"] else "")
-    if isinstance(error, str) and error:   # e.g. 502 {"error": "The upstream service is currently unavailable."}
-        return f": {error}"
-    detail = body.get("detail") if isinstance(body, dict) else None
-    if isinstance(detail, list):
-        return ": " + "; ".join(str(item.get("msg", item)) if isinstance(item, dict) else str(item) for item in detail)
-    return f": {detail}" if detail else ""
 
 
 def build_search_queries(target_inputs):

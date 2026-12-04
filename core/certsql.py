@@ -5,10 +5,14 @@ clauses) finds certificates; the domains and IPs they name become tables to pick
 The field and operator rules follow the Certificates API (technology preview) user guide of November 13, 2026 (ja4x;
 part fields `.local_part` / `.domain` / `.host` / `.scheme`, which take only equals / does_not_equal; `within` for
 relative dates; `contains_ip` and `overlaps_range` on IP range fields, which no longer take equals / in;
-`arc_begins_with` on extension_oids and certificate_policy.policy_oid; `matches_element` blocks on multi-value fields
+the `.arc` part of extension_oids and certificate_policy.policy_oid with begins_with / does_not_begin_with (the
+operator `arc_begins_with` is gone: HTTP 400 operator_not_supported); `matches_element` blocks on multi-value fields
 and on certificate_policy / signed_certificate_timestamp; at least one predicate that is not negated): an invalid
 field-and-operator combination, a wrong operand type or a query over the limits is answered with HTTP 400, so they
 are caught here first.
+
+Errors, from Search and Events alike, are {"error": {"code": ..., "message": ...}} (api_error / describe_error): a bad
+request is 400 (never 422), a missing or invalid API key 403 (never 401).
 """
 import difflib
 import ipaddress
@@ -32,14 +36,17 @@ AFFIX = TEXT[:4]
 RANGE = ("greater_than", "greater_than_or_equal", "less_than", "less_than_or_equal", "between")
 IP_RANGE = ("contains_ip", "overlaps_range")   # IP range fields: the stored range holds the address / overlaps
 RELATIVE = ("within",)                         # date fields: "the last 30 days", "the next 6 months"
-OID_PREFIX = ("arc_begins_with",)                      # OID fields: whole arcs, "1.3.6.1" matches 1.3.6.1.x, not 1.3.6.10
+ARC_OPERATORS = ("begins_with", "does_not_begin_with")   # `oid_field.arc`: whole arcs, "2.5.29" matches 2.5.29.19, not 2.5.2
+REMOVED = {"arc_begins_with": "`arc_begins_with` was removed: use the `.arc` part, e.g. "
+                              "`extension_oids.arc begins_with \"2.5.29\"` or "
+                              "`certificate_policy.policy_oid.arc begins_with \"2.23.140\"`."}
 ELEMENT = ("matches_element", "does_not_match_element")   # `field matches_element (` … `)`: one element matches all
-OPERATORS = EQUALITY + MEMBERSHIP + PRESENCE + TEXT + RANGE + RELATIVE + IP_RANGE + OID_PREFIX + ELEMENT
+OPERATORS = EQUALITY + MEMBERSHIP + PRESENCE + TEXT + RANGE + RELATIVE + IP_RANGE + ELEMENT
 BASE = EQUALITY + MEMBERSHIP + PRESENCE   # every top-level field (booleans: no membership)
 NEGATED = frozenset(("does_not_equal", "not_in", "does_not_exist", "does_not_begin_with", "does_not_end_with",
                      "does_not_contain", "does_not_match_element"))
 JA4X = re.compile(r"^[0-9a-f]{12}_[0-9a-f]{12}_[0-9a-f]{12}$")
-_OID = re.compile(r"^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))*$")
+_OID = re.compile(r"^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))+$")   # canonical, at least two arcs
 _WINDOW = re.compile(r"^the\s+(last|next)\s+[1-9][0-9]*\s+(second|minute|hour|day|week|month|year)s?$", re.IGNORECASE)
 
 # --- field catalog: field -> value type ----------------------------------------------------------------------------
@@ -89,7 +96,7 @@ _AFFIX_TEXT = {"issuer_locality", "subject_locality", "issuer_state_or_province"
                "issuer_dc", "subject_dc"}
 _RANGED = {"validity_not_before", "validity_not_after", "validity_duration_days", "public_key_bits", "san_count",
            "san_ip_v4", "san_ip_v6"}
-_ARC = {"extension_oids"}   # (and the subfield certificate_policy.policy_oid); not extended_key_usage_oids
+_ARC = ("extension_oids", "certificate_policy.policy_oid")   # OID fields with an `.arc` part; not extended_key_usage_oids
 # Array fields that take a `matches_element (` … `)` block: multi-value fields (inner predicates name `value`, or a
 # part such as `domain`) and arrays of nested objects (inner predicates name their subfields).
 ELEMENT_ARRAYS = ("san_dns", "san_ip_v4", "san_ip_v6", "san_uri", "san_upn", "san_krb5_principal",
@@ -110,8 +117,6 @@ def _top_level_operators(field):
         allowed += RANGE
     if kind == "date":
         allowed += RELATIVE
-    if field in _ARC:
-        allowed += OID_PREFIX
     if field in ELEMENT_ARRAYS:
         allowed += ELEMENT
     return allowed
@@ -123,7 +128,7 @@ SUBFIELDS = {   # nested-object subfield -> (value type, operators)
     "basic_constraints.is_ca": ("boolean", EQUALITY + PRESENCE),
     "basic_constraints.max_path_len": ("integer", _INT_RANGE),
     "basic_constraints.critical": ("boolean", EQUALITY + PRESENCE),
-    "certificate_policy.policy_oid": ("oid", ("equals", "in", "exists") + OID_PREFIX),
+    "certificate_policy.policy_oid": ("oid", ("equals", "in", "exists")),
     "certificate_policy.cps_uris": ("uri", ("equals", "begins_with", "ends_with", "contains", "exists")),
     "certificate_policy.user_notices": ("text", ("equals", "contains", "exists")),
     **dict.fromkeys(("name_constraints.permitted_dns", "name_constraints.excluded_dns"), ("dns", _LIST + TEXT)),
@@ -138,8 +143,9 @@ SUBFIELDS = {   # nested-object subfield -> (value type, operators)
     "signed_certificate_timestamp.timestamp": ("date", ("equals",) + RANGE + RELATIVE + ("exists",)),
     "signed_certificate_timestamp.version": ("integer", ("equals", "in", "exists")),
 }
-# Part fields: one part of an email address (local_part, domain) or a URI (host, scheme), as `field.part`; a part takes
-# only equals / does_not_equal. Only san_uri has a scheme part.
+# Part fields: one part of an email address (local_part, domain) or a URI (host, scheme), as `field.part`, takes only
+# equals / does_not_equal (only san_uri has a scheme part); the `.arc` part of an OID field only begins_with /
+# does_not_begin_with (no equals: the field itself matches an exact OID).
 _PART_OPERATORS = {"local_part": ("text", EQUALITY), "domain": ("dns", EQUALITY), "host": ("dns", EQUALITY),
                    "scheme": ("enum", EQUALITY)}
 _PARTS = {
@@ -149,7 +155,8 @@ _PARTS = {
     **dict.fromkeys(("certificate_policy.cps_uris", "name_constraints.permitted_uri", "name_constraints.excluded_uri"),
                     ("host",)),
 }
-PART_FIELDS = {f"{field}.{part}": _PART_OPERATORS[part] for field, parts in _PARTS.items() for part in parts}
+PART_FIELDS = {**{f"{field}.{part}": _PART_OPERATORS[part] for field, parts in _PARTS.items() for part in parts},
+               **{f"{field}.arc": ("oid", ARC_OPERATORS) for field in _ARC}}
 FIELDS = {**{field: (kind, _top_level_operators(field)) for field, kind in FIELD_TYPES.items()}, **SUBFIELDS,
           **PART_FIELDS}
 ELEMENT_FIELDS = tuple(field for field, (_, operators) in FIELDS.items() if "matches_element" in operators)
@@ -360,8 +367,9 @@ def _operand_problem(field, kind, operator, value, line):
     if kind == "ja4x" and any(not JA4X.match(item) for item in values):
         return (f"`{line}`: a JA4X fingerprint is three 12-character lowercase hex parts joined by `_`, e.g. "
                 "`\"2166164053c1_2166164053c1_30d204a01551\"`.")
-    if operator == "arc_begins_with" and not _OID.match(value):
-        return f"`{line}`: `arc_begins_with` takes a dotted OID prefix of whole arcs, e.g. `\"1.3.6.1.4.1\"`."
+    if field.endswith(".arc") and not _OID.match(value):
+        return (f"`{line}`: `.arc` takes a canonical OID of at least two whole arcs (no leading zeros, no trailing "
+                "dot), e.g. `\"2.5.29\"`.")
     if operator == "contains_ip" and not _is_ip(value):
         return f"`{line}`: `contains_ip` takes one IP address, e.g. `\"10.1.2.3\"`."
     if operator == "overlaps_range" and not _is_network(value):
@@ -399,8 +407,10 @@ def _not_allowed(line, field, kind, operator, allowed):
         hint = " `within` is for dates (`validity_not_before`, `validity_not_after`), e.g. `\"the last 30 days\"`."
     elif kind == "ip_range":
         hint = " IP range fields take `overlaps_range` with a CIDR, or `contains_ip` with an address."
-    elif operator == "arc_begins_with":
-        hint = " `arc_begins_with` works on extension_oids and certificate_policy.policy_oid."
+    elif field in _ARC and operator in ARC_OPERATORS:
+        hint = f" To match whole arcs, use the `.arc` part: `{field}.arc {operator} \"2.5.29\"`."
+    elif field.endswith(".arc"):
+        hint = f" For an exact OID, use the field itself: `{field[:-4]} equals \"2.5.29.19\"`."
     return f"`{line}`: {field} does not support `{operator}`. Allowed: {', '.join(allowed)}.{hint}"
 
 
@@ -430,6 +440,8 @@ def _predicate_problem(line, parent=None):
         where = f" in {parent}" if parent else ""
         return f"`{line}`: unknown field `{match.group(1)}`{where}" + (f" (did you mean `{close[0]}`?)" if close else "") + "."
     kind, allowed = fields[field]
+    if operator in REMOVED:
+        return f"`{line}`: {REMOVED[operator]}"
     if operator not in OPERATORS:
         close = difflib.get_close_matches(operator, OPERATORS, n=1)
         return f"`{line}`: unknown operator `{operator}`" + (f" (did you mean `{close[0]}`?)" if close else "") + "."
@@ -525,7 +537,7 @@ def problems(query):
     return found
 
 
-RELEASE_KEYWORDS = ("ja4x", "within", "contains_ip", "overlaps_range", "arc_begins_with", "matches_element",
+RELEASE_KEYWORDS = ("ja4x", "within", "contains_ip", "overlaps_range", ".arc", "matches_element",
                     "does_not_match_element", ".local_part", ".domain", ".host", ".scheme")
 
 
@@ -538,7 +550,8 @@ CODE_HINTS = {
     "query_too_long": f"The query is over {LIMITS['bytes']:,} bytes: split a long `in` list over several searches.",
     "unknown_field": "A field, subfield or part doesn't exist: check the name against the CertsQL field catalog (only "
                      "`san_uri` has a `.scheme` part).",
-    "operator_not_supported": "The field doesn't take this operator; the message lists the ones it does.",
+    "operator_not_supported": "The field doesn't take this operator; the message lists the ones it does "
+                              "(`arc_begins_with` is gone: use the `.arc` part, `extension_oids.arc begins_with`).",
     "invalid_value": "The value doesn't fit the field: a `within` window is `\"the last N days\"` / `\"the next N days\"`, "
                      "a scheme is bare (`https`, not `https:`), numbers and true / false go without quotes.",
     "parse_error": "The query structure is invalid: one predicate per line, closed quotes, and no block inside a "
@@ -551,12 +564,40 @@ CODE_HINTS = {
     "invalid_sort_field": "The API can't sort on this field: choose another *Sort by*.",
     "invalid_cursor": "The continuation cursor no longer fits this query and sort: search again from the first page.",
     "invalid_request": "A request value is out of bounds (the page size is 1 to 500, and the query can't be empty).",
+    "not_found": "The API has no such endpoint or record.",
+    "method_not_allowed": "The endpoint doesn't take this HTTP method.",
+    "request_timeout": "The search took too long: narrow it (a shorter date window, more conditions, or fewer "
+                       "certificates to fetch) and try again.",
+    "internal_error": "The Certificates API failed on its side; the query itself may be fine. Try again in a few "
+                      "minutes.",
 }
+
+
+def api_error(body):
+    """(code, message) of a Certificates API error body. Search and Events both answer
+    {"error": {"code": ..., "message": ...}}; a bare string (an older answer, or a gateway's) gives ("", text)."""
+    error = body.get("error") if isinstance(body, dict) else None
+    if isinstance(error, dict):
+        return str(error.get("code") or ""), str(error.get("message") or "")
+    return "", str(error or "")
+
+
+def describe_error(status, body):
+    """One line for a failed Certificates API call: what the status means, the message, and its code in parentheses
+    (error_hint keys on it), e.g. 'Bad request (HTTP 400): hostname must not be empty (invalid_value)'."""
+    code, message = api_error(body)
+    lead = {400: "Bad request (HTTP 400)", 403: "The API key is missing or invalid (HTTP 403)",
+            404: "Not found (HTTP 404)", 405: "Method not allowed (HTTP 405)", 429: "Rate limited (HTTP 429)"}.get(
+        status, f"Server error (HTTP {status})" if 500 <= status < 600 else f"HTTP {status}")
+    detail = message + (f" ({code})" if code and code not in message else "") if message else (f"({code})" if code else "")
+    return lead + (f": {detail}" if detail else "")
 
 
 def error_hint(error, query=""):
     """What to do about a Certificate Search answer that is about the query itself, or ''."""
     text = str(error or "")
+    if "HTTP 403" in text:
+        return "The Certificates API key is missing or invalid: check it in the settings (the API answers 403, never 401)."
     if "UNKNOWN_KEYWORD" in text:
         used = [word for word in RELEASE_KEYWORDS if re.search(rf"(?<![\w.]){re.escape(word)}\b", query or "")
                 or (word.startswith(".") and word in (query or ""))]
@@ -573,8 +614,6 @@ def error_hint(error, query=""):
     if re.search(r"\b50[234]\b", text) or "timed out" in text.lower() or "Connection error" in text:
         return ("The Certificates API (technology preview) is not answering right now; the query itself may be fine. "
                 "Try again in a few minutes. Successful searches are cached, so a retry costs nothing for them.")
-    if "HTTP 422" in text:
-        return "A request value is out of bounds (the page size is 1 to 500)."
     if "HTTP 400" in text:
         return "The query was rejected; the message names the line or value. The checks above the Search button " \
                "follow the CertsQL field catalog."

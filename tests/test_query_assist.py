@@ -4,7 +4,7 @@ import pytest
 
 from core import certsql, irisql, query_assist
 
-_VALUES = {"contains_ip": "10.1.2.3", "within": "the last 30 days", "overlaps_range": "10.0.0.0/8", "arc_begins_with": "1.3.6.1"}
+_VALUES = {"contains_ip": "10.1.2.3", "within": "the last 30 days", "overlaps_range": "10.0.0.0/8", }
 _JA4X = "2166164053c1_2166164053c1_30d204a01551"
 
 
@@ -19,7 +19,8 @@ def _fill(template, operator, field=""):
         sub = next((name for name in certsql.SUBFIELDS if name.startswith(field + ".")), field + ".value")[len(field) + 1:]
         return text.replace("\n  \n", f"\n  {sub} exists true\n")
     enum = certsql.ENUM_VALUES.get(field)
-    value = _JA4X if field == "ja4x" else enum[0] if enum else _VALUES.get(operator, "abc")
+    value = (_JA4X if field == "ja4x" else "2.5.29" if field.endswith(".arc") else enum[0] if enum
+             else _VALUES.get(operator, "abc"))
     return text.replace('""', f'"{value}"')
 
 

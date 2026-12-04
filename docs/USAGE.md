@@ -1774,7 +1774,7 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    | Part fields take only `equals` / `does_not_equal`: `.local_part` and `.domain` on email fields (`subject_email_address`, `san_upn`, `san_smtp_utf8_mailbox`, the name-constraint emails); `.host` on `san_uri`, `certificate_policy.cps_uris` and the name-constraint URIs; `.scheme` only on `san_uri` | `subject_email_address.domain ends_with ".com"`, `san_uri.port equals "443"` |
    | IP range fields (`name_constraints.permitted_ip_ranges`, `…excluded_ip_ranges`) take `overlaps_range` with a CIDR, `contains_ip` with an address, and `exists` / `does_not_exist` | `name_constraints.permitted_ip_ranges equals "10.0.0.0/8"` |
    | `within` matches a date window relative to now, `"the last N unit"` or `"the next N unit"` (seconds to years), on `validity_not_before`, `validity_not_after` and `signed_certificate_timestamp.timestamp` | `validity_not_after within "next 30 days"` |
-   | `arc_begins_with` on `extension_oids` and `certificate_policy.policy_oid` matches whole arcs: `"1.3.6.1"` matches `1.3.6.1.5`, not `1.3.6.10` | `extended_key_usage_oids arc_begins_with "1.3"` |
+   | The `.arc` part of `extension_oids` and `certificate_policy.policy_oid` takes `begins_with` / `does_not_begin_with` and matches whole arcs: `"2.5.29"` matches `2.5.29.19`, not `2.5.2`. The value is a canonical OID of at least two arcs. `.arc` takes no `equals`: for an exact OID use the field itself. The old operator `arc_begins_with` was removed (the API answers 400 `operator_not_supported`) | `extension_oids arc_begins_with "2.5.29"`, `extension_oids.arc equals "2.5.29.19"`, `extension_oids.arc begins_with "2"` |
    | `matches_element` / `does_not_match_element` bind predicates to the same element: on `certificate_policy` and `signed_certificate_timestamp` (predicates name subfields) and on the multi-value SAN and email fields (predicates name `value`, or a part such as `domain`). End the line with `(`, put the predicates on the next lines with `AND` between them, close with `)` on its own line | `certificate_policy matches_element "x"` |
    | Enum fields take only their listed values (any case): `public_key_algorithm`, `public_key_curve`, `signature_algorithm`, `validation_level`, `key_usage`, `extended_key_usage`. After `equals` the editor offers the values | `signature_algorithm equals "sha256WithRSA"` (did you mean `"sha256_with_rsa"`?) |
    | Limits: 32 clauses, 256 lines in a clause, 1,024 lines, 1,000 values in an `in` array, 64 KB | |
@@ -1792,7 +1792,7 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    san_dns ends_with ".example.com"
    ```
 
-   `ja4x`, part fields, `within`, `contains_ip`, `overlaps_range`, `arc_begins_with` and the `matches_element` blocks
+   `ja4x`, part fields, `within`, `contains_ip`, `overlaps_range`, the `.arc` part and the `matches_element` blocks
    come from the latest CertsQL release. Until the Certificates API you reach has that release, it answers them with
    *UNKNOWN_KEYWORD*; the hint under the error names which of them the query used. In the meantime, query
    subfields with dotted names, one per clause.
@@ -1812,6 +1812,12 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    issuer and subject organization, common name, locality and state or province, SHA-256): the API rejects a sort on any other field
    (`invalid_sort_field`). When the API rejects a query, the error shows its code (`unknown_field`,
    `operator_not_supported`, `invalid_value`, `ored_inner_clause`, …) and a hint on what to change.
+
+   Certificate Search and Certificate Events errors all have one shape, `{"error": {"code": …, "message": …}}`, and
+   the app shows the message followed by the code in parentheses, e.g. *Bad request (HTTP 400): hostname must not be
+   empty (invalid_value)*. The Events codes are `invalid_request`, `invalid_cursor`, `invalid_value`, `not_found`,
+   `method_not_allowed`, `request_timeout` and `internal_error`. A bad request is always HTTP 400 (never 422); a
+   missing or invalid Certificates API key is HTTP 403 (never 401).
 
 3. Set **Certificates to fetch** (pages of 500, up to 5,000), **Sort by** and **Order**, and **Pre-select the most
    named**. Then click **Search**: as on the IrisQL page, it works on the first click right after typing, a query

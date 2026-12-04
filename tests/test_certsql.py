@@ -59,17 +59,21 @@ def test_problems_catch_what_the_certificates_api_rejects():
         'name_constraints.excluded_ip_ranges overlaps_range "10.0.0"': "CIDR",
         'ja4x equals "2166164053C1_2166164053c1_30d204a01551"': "lowercase hex",
         'ja4x contains "2166164053c1"': "does not support `contains`",
-        'extension_oids arc_begins_with "1.3.6."': "dotted OID prefix",
-        'san_dns arc_begins_with "1.3.6"': "does not support `arc_begins_with`",
-        'extended_key_usage_oids arc_begins_with "1.3.6"': "works on extension_oids",
+        'extension_oids arc_begins_with "2.5.29"': "use the `.arc` part",   # removed: 400 operator_not_supported
+        'extension_oids.arc begins_with "2.5.29."': "at least two whole arcs",
+        'extension_oids.arc begins_with "2"': "at least two whole arcs",
+        'extension_oids.arc begins_with "2.05.29"': "no leading zeros",
+        'extension_oids.arc equals "2.5.29.19"': "use the field itself",
+        'extension_oids begins_with "2.5.29"': "use the `.arc` part",
+        'extended_key_usage_oids.arc begins_with "1.3.6"': "unknown field",
         'subject_email_address.domain ends_with ".example.com"': "does not support `ends_with`",
         'san_upn.local_part in ["admin"]': "does not support `in`",
         'certificate_policy.cps_uris.scheme equals "https"': "unknown field",
         'san_uri.port equals "443"': "unknown field `san_uri.port`",
         'name_constraints.permitted_uri.scheme equals "https"': "unknown field",
         'basic_constraints matches_element (\n is_ca equals true\n)': "does not support `matches_element`",
-        'san_dns matches_element (\n  value begins_with "www."\nAND\n  value arc_begins_with "1"\n)':
-            "does not support `arc_begins_with`",
+        'san_dns matches_element (\n  value begins_with "www."\nAND\n  value arc_begins_with "1.3"\n)':
+            "use the `.arc` part",
         'certificate_policy matches_element "x"': "opens a block",
         'sha256 does_not_equal "00"': "at least one predicate that is not negated",
         'subject_organization does_not_exist true': "not negated",
@@ -92,8 +96,10 @@ def test_problems_catch_what_the_certificates_api_rejects():
                'signed_certificate_timestamp.timestamp within "the last 6 months"',
                'name_constraints.permitted_ip_ranges contains_ip "2001:db8::1"',
                'name_constraints.excluded_ip_ranges overlaps_range "192.168.0.0/16"',
-               'extension_oids arc_begins_with "1.3.6.1.4.1.11129"',
-               'certificate_policy.policy_oid arc_begins_with "2.23.140.1"',
+               'extension_oids.arc begins_with "1.3.6.1.4.1.11129"',
+               'certificate_policy.policy_oid.arc begins_with "2.23.140"',
+               'extension_oids.arc does_not_begin_with "2.5.29"\nAND\nis_self_signed equals true',
+               'certificate_policy matches_element (\n  policy_oid.arc begins_with "2.23.140"\n)',
                'subject_email_address.domain equals "example.com"', 'san_upn.local_part equals "admin"',
                'san_uri.scheme equals "https"', 'name_constraints.permitted_uri.host equals "corp.example"',
                'name_constraints.permitted_email.domain equals "example.com"',
@@ -167,18 +173,35 @@ def test_fetch_follows_the_cursor_and_keeps_pages_before_an_error(monkeypatch):
 
 
 def test_api_error_messages_are_kept():
-    class Response:
-        def __init__(self, body):
-            self.body = body
+    describe = certsql.describe_error
+    # Search and Events answer one envelope; the code is kept, so the page can say what to do about it
+    assert describe(400, {"error": {"code": "invalid_value", "message": "hostname must not be empty"}}) \
+        == "Bad request (HTTP 400): hostname must not be empty (invalid_value)"
+    assert describe(403, {"error": {"code": "invalid_request", "message": "Invalid API key"}}).startswith(
+        "The API key is missing or invalid (HTTP 403)")
+    assert describe(404, {"error": {"code": "not_found", "message": "Not Found"}}) == "Not found (HTTP 404): Not Found (not_found)"
+    assert describe(504, {"error": {"code": "request_timeout", "message": ""}}) == "Server error (HTTP 504): (request_timeout)"
+    assert describe(400, []) == "Bad request (HTTP 400)"
+    assert describe(502, {"error": "The upstream service is currently unavailable."}) \
+        == "Server error (HTTP 502): The upstream service is currently unavailable."
+    assert certsql.api_error({"error": {"code": "invalid_cursor", "message": "stale"}}) == ("invalid_cursor", "stale")
+    assert "narrow it" in certsql.error_hint(describe(504, {"error": {"code": "request_timeout", "message": "slow"}}))
+    assert "never 401" in certsql.error_hint(describe(403, {"error": {"code": "invalid_request", "message": "no key"}}))
+    assert "`.arc` part" in certsql.error_hint("Bad request (HTTP 400): arc_begins_with (operator_not_supported)")
+
+    class Fake:
+        status_code, ok = 400, False
 
         def json(self):
-            return self.body
-    assert certificates._error_message(Response({"error": {"code": "invalid_value", "message": "too short"}})) \
-        == ": too short (invalid_value)"   # the code is kept, so the page can say what to do about it
-    assert certificates._error_message(Response({"detail": [{"msg": "limit must be <= 500"}]})) == ": limit must be <= 500"
-    assert certificates._error_message(Response([])) == ""
-    assert certificates._error_message(Response({"error": "The upstream service is currently unavailable."})) \
-        == ": The upstream service is currently unavailable."
+            return {"error": {"code": "invalid_value", "message": "hostname must not be empty"}}
+    session = type("S", (), {"post": lambda self, *a, **k: Fake()})()
+    import integrations.certificates as module
+    original, module.get_session = module.get_session, lambda: session
+    try:
+        assert module._post("events/hostname", {}, "k") == (
+            None, "Bad request (HTTP 400): hostname must not be empty (invalid_value)")
+    finally:
+        module.get_session = original
 
 
 def test_a_certsql_search_becomes_its_own_lookup_queries_tool():
