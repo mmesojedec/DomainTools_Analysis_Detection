@@ -503,6 +503,7 @@ current run.
 | Network Device Default Certificate (JA4X) | Medium | Low | T1584.008 (Compromise Infrastructure: Network Devices) | The certificate's JA4X is on the built-in list of network devices' default certificates (e.g. Cisco RV32x routers). | The host serves a router's own management certificate; small-office routers are often compromised and used as relays. |
 | Code-Generated Certificate Layout (JA4X) | Medium | Low | T1587.003 (Develop Capabilities: Digital Certificates) | The certificate's JA4X has an empty issuer part (no issuer attributes) and is not on a built-in list. | No CA issues a certificate without issuer attributes; C2 frameworks that generate their own do (Sliver, Havoc). Search CertsQL for the JA4X to find the set. |
 | Short-Lived Certificate | Low (informational, not scored) | High | T1588.004 (Obtain Digital Certificates) | Certificate valid at most Short-Lived Certificate Max Validity (Days), e.g. Let's Encrypt's 6-day profile. | Context only: short lifetimes reflect good automation, so this is excluded from risk scores and DIF. |
+| Chrome P-256 CA Distrust | Low (informational, not scored) | Medium | T1588.004 (Obtain Digital Certificates) | Certificate still valid on 2027-03-15 whose issuing CA has an ECDSA P-256 key: known by name (Google Trust Services WE1, "ECDSA 256" CA names; confidence High) or signed with ECDSA SHA-256 (confidence Medium). | Chrome stops trusting CA keys using ECDSA P-256 on 2027-03-15 and shows a full-page warning; the site needs a certificate from a CA without a P-256 key. An outage risk, not abuse: excluded from risk scores and DIF. |
 | Mega-SAN Cluster (Bulk Infrastructure) | High | Medium | T1583.001 (Acquire Infrastructure) | One certificate covers at least Mega-SAN Min Root Domains registrable domains. Low confidence on CDN / shared-hosting certificates (Cloudflare, cPanel, ...). | Bundling unrelated domains in one certificate links bulk-registered infrastructure. |
 | Multi-IP Certificate (Shared C2 / Proxy Cluster) | High | Medium | T1008 (Fallback Channels) | Certificate for an IP target also lists other raw IPs. | Points to a cluster of C2 or proxy nodes sharing one certificate. |
 | Bare-IP Certificate (C2 / Proxy Node) | Critical / Medium-High (public short-lived IP certificate) | High | T1008 (Fallback Channels) | Certificate common name or SAN contains a raw IP address. A publicly trusted, short-lived IP certificate (e.g. Let's Encrypt) is Medium-High with Low confidence. | Legitimate sites rarely certify bare IPs; C2 frameworks often do. |
@@ -767,7 +768,7 @@ the technique, not how many alerts fired; the in-app **MITRE ATT&CK** tab shows 
 | Resource Development | T1587.003 | Develop Capabilities: Digital Certificates | 3 |
 | Resource Development | T1588 | Obtain Capabilities | 2 |
 | Resource Development | T1588.002 | Obtain Capabilities: Tool | 2 |
-| Resource Development | T1588.004 | Obtain Capabilities: Digital Certificates; Obtain Digital Certificates | 15 |
+| Resource Development | T1588.004 | Obtain Capabilities: Digital Certificates; Obtain Digital Certificates | 16 |
 | Resource Development | T1608.003 | Stage Capabilities: Install Digital Certificate | 1 |
 | Resource Development | T1608.005 | Stage Capabilities: Link Target | 1 |
 | Initial Access | T1566.002 | Phishing: Spearphishing Link | 3 |

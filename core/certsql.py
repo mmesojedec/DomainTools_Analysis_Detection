@@ -232,6 +232,12 @@ def examples(today=None):
                                         f'validity_not_after between ["{now}", "{in_30}"]',
         "Same public key (key reuse)": 'public_key_sha256 equals '
                                        '"a7409242e3852e39c175789f4debfb16d998a595a9da21a0f46aaae197305ef8"',
+        "Still valid on Chrome's P-256 CA cutoff (2027-03-15), signed with ECDSA SHA-256":
+            'san_dns ends_with ".domaintools.com"\nAND\nsignature_algorithm equals "ecdsa_with_sha256"\nAND\n'
+            'is_self_signed equals false\nAND\nvalidity_not_after greater_than "2027-03-15"',
+        "Issued by Google Trust Services WE1 (P-256 CA), still valid on 2027-03-15":
+            'issuer_common_name equals "WE1"\nAND\nsan_dns ends_with ".domaintools.com"\nAND\n'
+            'validity_not_after greater_than "2027-03-15"',
         "Self-signed, still valid": f'is_self_signed equals true\nAND\nvalidity_not_after greater_than "{now}"\nAND\n'
                                     'san_dns contains "login"',
         "Weak RSA keys, still valid": 'public_key_algorithm equals "rsa"\nAND\npublic_key_bits less_than 2048\nAND\n'

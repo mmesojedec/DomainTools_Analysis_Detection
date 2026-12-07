@@ -29,7 +29,7 @@ COLUMN_GUIDE = [
     ("Threat Type", "The detection rule that fired. Each rule is listed in the table below."),
     ("Severity", "Impact if the finding is true, fixed per rule (a few rules raise or lower it; see the Severity column below). "
                  f"Weights {', '.join(f'{k} {v}' for k, v in SEVERITY_WEIGHTS.items())} feed the Unified Risk vectors, "
-                 "except for informational rules (Short-Lived Certificate)."),
+                 "except for informational rules (Short-Lived Certificate, Chrome P-256 CA Distrust)."),
     ("Confidence", "How likely the finding is a true positive. Defaults per rule; some rules adjust it at runtime "
                    "(e.g. fast-flux on CDN IPs is Low, a strong infrastructure cluster is High, a public short-lived IP "
                    "certificate is Low)."),
@@ -377,6 +377,13 @@ RULE_CATALOG = {
                                 "Certificate valid at most Short-Lived Certificate Max Validity (Days), e.g. Let's Encrypt's "
                                 "6-day profile.",
                                 "Context only: short lifetimes reflect good automation, so this is excluded from risk scores and DIF."),
+    "Chrome P-256 CA Distrust": ("Low (informational, not scored)", "T1588.004 (Obtain Digital Certificates)",
+                                 "Certificate still valid on 2027-03-15 whose issuing CA has an ECDSA P-256 key: "
+                                 "known by name (Google Trust Services WE1, \"ECDSA 256\" CA names; confidence High) or "
+                                 "signed with ECDSA SHA-256 (confidence Medium).",
+                                 "Chrome stops trusting CA keys using ECDSA P-256 on 2027-03-15 and shows a full-page "
+                                 "warning; the site needs a certificate from a CA without a P-256 key. An outage risk, "
+                                 "not abuse: excluded from risk scores and DIF."),
     "Mega-SAN Cluster (Bulk Infrastructure)": ("High", "T1583.001 (Acquire Infrastructure)",
                                                "One certificate covers at least Mega-SAN Min Root Domains registrable domains. Low confidence "
                                                "on CDN / shared-hosting certificates (Cloudflare, cPanel, ...).",

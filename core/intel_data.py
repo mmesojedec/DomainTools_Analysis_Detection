@@ -243,6 +243,19 @@ KNOWN_C2_SUBJECTS = {
     "easport games": "Coyote banking trojan",
 }
 
+# Chrome stops trusting CA keys using ECDSA P-256 (secp256r1) as of this date: a certificate that chains to a P-256 root,
+# intermediate or cross-certificate gets a full-page warning (Chrome Security, "Keeping HTTPS connections safe in
+# Chrome", 2026-12-03). The site's own key is not part of the rule. Google names no CAs, so issuers are recognized by
+# name where public reporting ties them to a P-256 key (issuer CN, lowercase -> CA owner), by "ECDSA 256" style names,
+# and otherwise by the ECDSA SHA-256 signature (a hint: P-384 CAs normally sign with SHA-384). Editable; verify.
+CHROME_P256_CUTOFF = "2027-03-15"
+P256_CA_ISSUERS = {
+    "we1": "Google Trust Services",
+}
+P256_CA_NAME = r"\b(?:ecdsa|ecc)[ -]?256\b|\bp-?256\b"
+# Roots with a P-256 key in Chrome's root store, for reading a chain (a leaf names only its issuer)
+P256_ROOTS = ("Amazon Root CA 3", "GlobalSign ECC Root CA - R4", "e-Szigno Root CA 2017")
+
 # JA4X fingerprints of dual-use tools: legitimate software that attackers also run for tunnels and remote access.
 # Editable; verify before acting.
 DUAL_USE_JA4X = {
@@ -383,6 +396,7 @@ RULE_METADATA = {
     "Self-Signed Certificate Detected": ("Certificates", "High"),
     "Known C2 Certificate Fingerprint (JA4X)": ("Certificates", "Medium"),
     "Known C2 Certificate Subject": ("Certificates", "Medium"),
+    "Chrome P-256 CA Distrust": ("Certificates", "Medium"),
     "Dual-Use Tool Certificate Fingerprint (JA4X)": ("Certificates", "Low"),
     "Network Device Default Certificate (JA4X)": ("Certificates", "Low"),
     "Code-Generated Certificate Layout (JA4X)": ("Certificates", "Low"),
@@ -440,7 +454,7 @@ SEVERITY_COLORS_ON_DARK = {"Critical": "#f87171", "High": "#fb923c", "Medium-Hig
 SEVERITY_ICONS = {"Critical": "🔴", "High": "🟠", "Medium-High": "🟠", "Medium": "🟡", "Low": "🔵"}   # table cells
 SEVERITY_BADGES = {"Critical": "red", "High": "orange", "Medium-High": "orange", "Medium": "yellow", "Low": "blue"}
 # Shown as alerts but excluded from risk vectors, Unified Risk, and DIF: context, not evidence of abuse
-INFORMATIONAL_RULES = frozenset({"Short-Lived Certificate"})
+INFORMATIONAL_RULES = frozenset({"Short-Lived Certificate", "Chrome P-256 CA Distrust"})
 
 # --- ISO 3166-1 alpha-2 -> alpha-3 (for Plotly choropleth maps) ---
 ISO2_TO_ISO3 = {

@@ -14,6 +14,7 @@ from core.cert_utils import (  # noqa: F401 (CABF_* re-exported for older import
     cert_flag,
     cert_ip_names,
     cert_is_self_signed,
+    chrome_p256_ca,
     is_weak_public_key,
     key_usage_without_signature,
     known_c2_subject,
@@ -206,6 +207,21 @@ def rule_unusual_fields(ctx, cert, info):
             "Certificate has fields that certificate tools set and public CAs never do: " + "; ".join(reasons) + ".",
             f"Issuer: {info['issuer'] or 'N/A'}\nCert Hash: {cert.get('Hash')}\n" + "\n".join(f"- {r}" for r in reasons),
         )
+
+
+def rule_chrome_p256(ctx, cert, info):
+    """Informational: Chrome distrusts CA keys using ECDSA P-256 from CHROME_P256_CUTOFF; an outage risk, not abuse,
+    so this is excluded from risk scores and DIF."""
+    found = chrome_p256_ca(cert)
+    if not found:
+        return
+    field, finding, sure = found
+    ctx.add(
+        "Chrome P-256 CA Distrust", "Low", "T1588.004 (Obtain Digital Certificates)",
+        finding + " Informational: an outage risk for the site, not evidence of abuse; not used in risk scores or DIF.",
+        f"Issuer: {info['issuer'] or 'N/A'}\nSignature Algorithm: {cert.get('Signature Algo') or 'N/A'}\n"
+        f"Not After: {cert.get('Not After') or 'N/A'}\nCommon Name: {info['cn'] or 'N/A'}\nCert Hash: {cert.get('Hash')}",
+        confidence="High" if sure else "Medium")
 
 
 def rule_short_lived(ctx, cert, info):
@@ -512,6 +528,7 @@ PER_CERT_RULES = (
     rule_known_subject,
     rule_generated_ja4x,
     rule_short_lived,
+    rule_chrome_p256,
     rule_mega_san,
     rule_bare_ip_certificate,
     rule_cn_mismatch,

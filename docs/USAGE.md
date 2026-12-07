@@ -798,6 +798,12 @@ below.
   - code-signing or "any" extended key usage;
   - key usage without digital signature on a certificate that is not a CA: modern TLS needs the server to sign, and
     public CAs always allow it, so this points to a tool-made certificate;
+  - still valid on 2027-03-15, when Chrome stops trusting CA keys using ECDSA P-256 and shows a full-page warning:
+    *Medium* when the issuer is known to have a P-256 key (Google Trust Services *WE1*, CAs named "ECDSA 256"),
+    *Low* when the ECDSA SHA-256 signature is the only hint (P-384 CAs, such as Let's Encrypt's E5–E9, sign with
+    SHA-384). The site's own key is not part of Chrome's rule, and a chain through a P-256 root or cross-certificate
+    (Amazon Root CA 3, GlobalSign ECC Root CA – R4, e-Szigno Root CA 2017) doesn't show in the certificate's fields;
+    the alert *Chrome P-256 CA Distrust* says the same, for context only (not scored);
   - wildcard, more than 50 SANs, or IP addresses in the SANs;
   - a public key reused by other certificates.
 
@@ -1755,7 +1761,9 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    DV policy without a subject organization, two JA4X hunts (Sliver / Havoc C2 certificates and the Cobalt Strike
    default certificate) and three C2 default certificates by subject: AsyncRAT (*AsyncRAT Server* as subject and
    issuer), the Coyote banking trojan (*EASport Games*) and PupyRAT (self-signed, unit *CONTROL*; check its
-   organization is 10 random letters). Their dates are counted from today.
+   organization is 10 random letters), and two for Chrome's P-256 CA cutoff of 2027-03-15 (certificates still valid
+   then that are signed with ECDSA SHA-256, or issued by Google Trust Services *WE1*). Their dates are counted from
+   today.
 
 2. The page checks the query against the CertsQL field catalog before you search, and names the problem and the
    allowed operators. The API would answer each of these with *HTTP 400*:

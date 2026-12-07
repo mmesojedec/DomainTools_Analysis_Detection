@@ -4,7 +4,7 @@ import re
 import pandas as pd
 
 from core.helpers import is_ip_address, optional_bool, safe_bool
-from core.intel_data import KNOWN_C2_SUBJECTS
+from core.intel_data import CHROME_P256_CUTOFF, KNOWN_C2_SUBJECTS, P256_CA_ISSUERS, P256_CA_NAME
 
 # Issuer name fragments (CN / O / DN, lowercase) of publicly trusted CAs and their intermediates
 PUBLIC_CA_MARKERS = (
@@ -114,6 +114,33 @@ def known_c2_subject(cert):
     org = _PUPY_ORG.search(dn)
     if _PUPY_UNIT.search(dn) and org:
         return "PupyRAT (default certificate)", "Subject DN", dn
+    return None
+
+
+def chrome_p256_ca(cert, cutoff=CHROME_P256_CUTOFF):
+    """
+    (field, finding, sure) when the certificate is still valid on Chrome's P-256 CA cutoff and its issuing CA has, or
+    very likely has, an ECDSA P-256 key; else None. sure: the issuer is known by name (P256_CA_ISSUERS, an "ECDSA 256"
+    name); otherwise the ECDSA SHA-256 signature is the hint. Self-signed certificates are left out (no CA to distrust),
+    and so are chains through a P-256 root or cross-certificate, which a certificate's own fields don't show.
+    """
+    if cert_is_self_signed(cert):
+        return None
+    end = pd.to_datetime(next((cert.get(k) for k in ("Not After", "Not After Date") if not pd.isna(cert.get(k))
+                               and cert.get(k) != ""), None), errors="coerce", utc=True)
+    if pd.isna(end) or end < pd.Timestamp(cutoff, tz="UTC"):
+        return None
+    issuer = str(cert.get("Issuer") or "").strip()
+    owner = P256_CA_ISSUERS.get(issuer.lower())
+    if owner or re.search(P256_CA_NAME, issuer, flags=re.IGNORECASE):
+        by = f"{issuer} ({owner})" if owner else issuer
+        return ("Issuer", f"Chrome won't trust it from {cutoff}: issued by {by}, a CA with an ECDSA P-256 key, and "
+                          f"valid until {end:%Y-%m-%d}. Replace it with one from a CA without a P-256 key.", True)
+    signature = re.sub(r"[^a-z0-9]", "", str(cert.get("Signature Algo") or "").lower())
+    if "ecdsa" in signature and "sha256" in signature:
+        return ("Signature Algo", f"Chrome likely won't trust it from {cutoff}: signed with ECDSA SHA-256, so the "
+                                  f"issuing CA very likely has a P-256 key, and valid until {end:%Y-%m-%d}. Check the "
+                                  "chain's CA keys.", False)
     return None
 
 

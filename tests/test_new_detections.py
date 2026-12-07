@@ -259,3 +259,25 @@ def test_acme_co_default_subject_is_matched_whole():
     assert unusual(**{"Subject DN": "O=Acme Co, CN=www.a.com"})
     assert not unusual(**{"Subject Org": "Acme Corp"})
     assert not unusual(**{"Subject DN": "O=Acme Corporation, CN=www.a.com"})
+
+
+def test_chrome_p256_ca_distrust_is_informational():
+    from core import cert_profile as cp
+    from core.cert_utils import chrome_p256_ca
+    from core.intel_data import INFORMATIONAL_RULES
+    we1 = _cert(**{"Issuer": "WE1", "Issuer Org": "Google Trust Services", "Not After": "2027-05-01",
+                   "Signature Algo": "ecdsa-with-SHA256"})
+    alerts = detect_threat_flags(pd.DataFrame(), {"risk_score": 0}, ssl_df=pd.DataFrame([we1])).alerts
+    row = alerts[alerts["Threat Type"] == "Chrome P-256 CA Distrust"].iloc[0]
+    assert row["Severity"] == "Low" and row["Confidence"] == "High" and "2027-03-15" in row["Threat Logic"]
+    assert "Chrome P-256 CA Distrust" in INFORMATIONAL_RULES
+    assert ("Medium", "Issuer") in set(zip(cp.flags(we1)["Severity"], cp.flags(we1)["Field"]))
+    hint = chrome_p256_ca({**we1, "Issuer": "R11", "Signature Algo": "ecdsa_with_sha256"})
+    assert hint[0] == "Signature Algo" and hint[2] is False and "likely" in hint[1]
+    assert chrome_p256_ca({**we1, "Issuer": "Amazon ECDSA 256 M02", "Signature Algo": ""})[2]
+    assert chrome_p256_ca({**we1, "Issuer": "E7", "Signature Algo": "ecdsa-with-SHA384"}) is None   # a P-384 CA
+    assert chrome_p256_ca({**we1, "Not After": "2027-03-14"}) is None   # gone before the cutoff
+    run_row = {**we1, "Not After Date": pd.Timestamp("2027-06-01")}
+    run_row.pop("Not After")
+    assert chrome_p256_ca(run_row)   # a run's rows carry the parsed date
+    assert chrome_p256_ca({**we1, "Issuer": "R11", "Signature Algo": "sha256WithRSAEncryption"}) is None

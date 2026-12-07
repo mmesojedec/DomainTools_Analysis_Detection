@@ -17,6 +17,7 @@ from core import ja4x
 from core.cert_utils import (
     cabf_limit_text,
     cabf_max_validity,
+    chrome_p256_ca,
     is_weak_public_key,
     key_usage_without_signature,
     known_c2_subject,
@@ -350,6 +351,9 @@ def flags(cert, now=None, related=None):
     if trusted and "Has Embedded SCTs" in cert and not _empty(cert.get("Has Embedded SCTs")) \
             and not _bool(cert.get("Has Embedded SCTs")) and not _bool(cert.get("Is Precertificate")):
         add("Medium", "Has Embedded SCTs", "Publicly trusted but without embedded SCTs (not logged in CT before issuance)")
+    p256 = chrome_p256_ca(cert)
+    if p256:
+        add("Medium" if p256[2] else "Low", p256[0], p256[1])
     if key_usage_without_signature(cert):
         add("Medium", "Key Usage", "Key usage without digital signature: modern TLS needs the server to sign, and public "
                                    "CAs always allow it; tools that make their own certificates may not")
