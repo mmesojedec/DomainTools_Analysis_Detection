@@ -9,7 +9,14 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from config import CERTSQL_DEFAULT_RESULTS, CERTSQL_MAX_RESULTS, CERTSQL_PAGE_SIZE, SEED_DEFAULT_TARGETS, SEED_MAX_TARGETS
+from config import (
+    CERTSQL_ALL_RESULTS,
+    CERTSQL_DEFAULT_RESULTS,
+    CERTSQL_MAX_RESULTS,
+    CERTSQL_PAGE_SIZE,
+    SEED_DEFAULT_TARGETS,
+    SEED_MAX_TARGETS,
+)
 from core import cert_records as cr
 from core.certsql import (
     CERTIFICATE_COLUMNS,
@@ -46,7 +53,7 @@ from views import ui
 from views.analyze_selection import hunt_parent, render_analyze_selection
 from views.common import chart
 from views.query_editor import query_actions, query_editor, set_query
-from views.query_layout import code_panel, last_search_card, split, tiles
+from views.query_layout import code_panel, fetch_count, last_search_card, split, tiles
 from views.sidebar import apply_use_case, start_hunt
 
 QUERY_KEY = "certsql_query"
@@ -187,7 +194,6 @@ def render_certsql_page():
                "and click Analyze.")
     sample = examples()
     st.session_state.setdefault(QUERY_KEY, f"{HEADER}\n")   # empty until an example is picked or typed
-    st.session_state.setdefault(MAX_KEY, CERTSQL_DEFAULT_RESULTS)
     st.session_state.setdefault(PRESELECT_KEY, SEED_DEFAULT_TARGETS)
     if st.session_state.get(SORT_KEY) not in SORT_FIELDS or st.session_state.get(ORDER_KEY) not in SORT_ORDERS:
         st.session_state[SORT_KEY], st.session_state[ORDER_KEY] = DEFAULT_SORT   # also replaces an old one-box choice
@@ -201,11 +207,8 @@ def render_certsql_page():
         query = normalize(text)
         issues = problems(query)
         c1, c2 = st.columns(2)
-        max_results = c1.number_input("Certificates to fetch", min_value=1, max_value=CERTSQL_MAX_RESULTS, step=100,
-                                      key=MAX_KEY,
-                                      help=f"Pages of {CERTSQL_PAGE_SIZE} certificates are requested until this many "
-                                           "(each page is one Certificate Search request). The total is shown either "
-                                           "way (exact up to 10,000).")
+        max_results = fetch_count(c1, "certificates", MAX_KEY, CERTSQL_DEFAULT_RESULTS, CERTSQL_MAX_RESULTS,
+                                  CERTSQL_ALL_RESULTS, CERTSQL_PAGE_SIZE, "Certificate Search request")
         preselect = c2.number_input("Pre-select the most named", min_value=0, max_value=SEED_MAX_TARGETS, step=5,
                                     key=PRESELECT_KEY,
                                     help="Domains and IPs ticked for analysis right after the search (named by the "

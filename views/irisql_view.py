@@ -7,7 +7,7 @@ import json
 import plotly.express as px
 import streamlit as st
 
-from config import IRISQL_DEFAULT_RESULTS, IRISQL_MAX_RESULTS, IRISQL_PAGE_SIZE, SEED_DEFAULT_TARGETS, SEED_MAX_TARGETS
+from config import IRISQL_ALL_RESULTS, IRISQL_DEFAULT_RESULTS, IRISQL_MAX_RESULTS, IRISQL_PAGE_SIZE, SEED_DEFAULT_TARGETS, SEED_MAX_TARGETS
 from core.irisql import (
     EXAMPLES,
     HEADER,
@@ -33,7 +33,7 @@ from views import ui
 from views.analyze_selection import hunt_parent, render_analyze_selection
 from views.common import chart
 from views.query_editor import query_actions, query_editor, set_query
-from views.query_layout import code_panel, last_search_card, split, tiles
+from views.query_layout import code_panel, fetch_count, last_search_card, split, tiles
 from views.sidebar import apply_use_case, current_thresholds, start_hunt
 
 QUERY_KEY = "irisql_query"
@@ -177,7 +177,6 @@ def render_irisql_page():
                "the domains, the IPs or both, pick a use case and click Analyze: they are analyzed as a new run, like "
                "targets entered on the Start page.")
     st.session_state.setdefault(QUERY_KEY, f"{HEADER}\n")   # empty until an example is picked or typed
-    st.session_state.setdefault(MAX_KEY, IRISQL_DEFAULT_RESULTS)
     st.session_state.setdefault(PRESELECT_KEY, SEED_DEFAULT_TARGETS)
     left, right = split()
     with left:
@@ -187,10 +186,8 @@ def render_irisql_page():
         query = normalize(text)
         issues = problems(query)
         c1, c2 = st.columns(2)
-        max_results = c1.number_input("Domains to fetch", min_value=1, max_value=IRISQL_MAX_RESULTS, step=100,
-                                      key=MAX_KEY,
-                                      help=f"Pages of {IRISQL_PAGE_SIZE} domains are requested until this many (each "
-                                           "page is one Iris Investigate query). The total in Iris is shown either way.")
+        max_results = fetch_count(c1, "domains", MAX_KEY, IRISQL_DEFAULT_RESULTS, IRISQL_MAX_RESULTS,
+                                  IRISQL_ALL_RESULTS, IRISQL_PAGE_SIZE, "Iris Investigate query")
         sort_by = c2.selectbox("Sort by", SORT_FIELDS, key=SORT_KEY, format_func=lambda f: f or "Iris default",
                                help="Iris sorts before paging, so with more matches than fetched this decides which "
                                     "domains you get.")

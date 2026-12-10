@@ -324,3 +324,27 @@ def test_every_catalog_field_can_be_picked_and_select_has_no_repeats():
     assert hosts.set_index("Hostname").loc["www.example.com", "sha256"] == "a1"   # no certificate column there
     assert all(code in certsql.CODE_HINTS for code in ("contains_value_too_short", "contains_value_too_long",
                                                        "query_too_long"))
+
+
+def test_gateway_timeouts_get_a_retry_hint_not_a_fetch_size_one():
+    from core.certsql import error_hint
+    hint = error_hint("Server error (HTTP 504)")
+    assert "not answering" in hint and "at most 500" in hint
+
+
+def test_fetch_count_is_a_number_or_every_match():
+    from streamlit.testing.v1 import AppTest
+
+    def page():
+        import streamlit as st
+
+        from views.query_layout import fetch_count
+        st.session_state["got"] = fetch_count(st.container(), "certificates", "n", 500, 5000, 50000, 500,
+                                              "Certificate Search request")
+    at = AppTest.from_function(page).run()
+    assert not at.exception and at.session_state["got"] == 500
+    assert at.button_group(key="n_mode").options == ["Up to", "All matches"]
+    at.number_input(key="n").set_value(200).run()
+    assert at.session_state["got"] == 200
+    at.button_group(key="n_mode").set_value("All matches").run()
+    assert at.session_state["got"] == 50000 and not [n for n in at.number_input if n.key == "n"]

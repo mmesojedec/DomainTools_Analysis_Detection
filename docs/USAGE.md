@@ -1679,8 +1679,9 @@ click outside the box (Search included) or press Ctrl+Enter (⌘+Enter on a Mac)
    an error. Comment lines (`#`, `//`) stay in the box but aren't sent: the IrisQL reference has no comments besides
    the version line. `SSL_DURATION` takes its value in quotes (`SSL_DURATION GREATER_THAN "365"`). `MISC_EMAIL`,
    `HISTORICAL_EMAIL` and `HISTORICAL_FREE_TEXT` are suggested, but their operators aren't checked: Iris decides.
-2. Set **Domains to fetch** (default 500, at most 5,000). Pages of 500 are requested until that many, one Iris
-   Investigate query each. It limits what is fetched from a query Iris accepts (up to 10,000 matches), not how many
+2. Set **Domains to fetch**: **Up to** a number (default 500, at most 5,000) or **All matches** (every page until the
+   last match, stopping at 50,000). Pages of 500 are requested until that many, one Iris Investigate query each, so
+   up to 500 is one request; the search never waits for more than it asked for. It limits what is fetched from a query Iris accepts (up to 10,000 matches), not how many
    may match. Set **Sort by** (Iris sorts before paging, so it decides which domains you get when more
    match), and **Pre-select the riskiest** (default 10).
 3. Click **Search**. It works on the first click right after typing (the click takes the query), and a query with
@@ -1827,7 +1828,9 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    `method_not_allowed`, `request_timeout` and `internal_error`. A bad request is always HTTP 400 (never 422); a
    missing or invalid Certificates API key is HTTP 403 (never 401).
 
-3. Set **Certificates to fetch** (pages of 500, up to 5,000), **Sort by** and **Order**, and **Pre-select the most
+3. Set **Certificates to fetch**: **Up to** a number (pages of 500, at most 5,000; up to 500 is one request, like a
+   curl with `limit`) or **All matches** (every page until the last match, stopping at 50,000). Then **Sort by** and
+   **Order**, and **Pre-select the most
    named**. Then click **Search**: as on the IrisQL page, it works on the first click right after typing, a query
    with a warning is not sent, and **Clear** empties the query and the last results. The
    total is exact up to 10,000; *10,000+* means at least that many match. As on the IrisQL page, the query is on the

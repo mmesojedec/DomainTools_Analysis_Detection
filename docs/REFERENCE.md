@@ -177,10 +177,12 @@ Limits (generated from `config.py`):
 | `IRIS_INVESTIGATE_BATCH_SIZE` | 100 | domains per Iris Investigate request |
 | `IRISQL_PAGE_SIZE` | 500 | IrisQL search: domains per Iris Investigate request (one page) |
 | `IRISQL_DEFAULT_RESULTS` | 500 | IrisQL search: domains fetched by default (pages are requested until this many) |
-| `IRISQL_MAX_RESULTS` | 5,000 | IrisQL search: most domains one search may fetch |
+| `IRISQL_MAX_RESULTS` | 5,000 | IrisQL search: most domains one search may fetch (Up to) |
+| `IRISQL_ALL_RESULTS` | 50,000 | IrisQL search, All matches: where paging stops (a safety net) |
 | `CERTSQL_PAGE_SIZE` | 500 | CertsQL search: certificates per Certificate Search request (API maximum) |
 | `CERTSQL_DEFAULT_RESULTS` | 500 | CertsQL search: certificates fetched by default |
-| `CERTSQL_MAX_RESULTS` | 5,000 | CertsQL search: most certificates one search may fetch |
+| `CERTSQL_MAX_RESULTS` | 5,000 | CertsQL search: most certificates one search may fetch (Up to) |
+| `CERTSQL_ALL_RESULTS` | 50,000 | CertsQL search, All matches: where paging stops (a safety net) |
 | `PIVOT_DEFAULT_MAX_IPS` | 10 | hosting IPs pivoted on per run (Settings: Max IPs to pivot on) |
 | `PIVOT_IPS_PER_DOMAIN` | 3 | hosting IPs picked per domain before the run-wide maximum applies |
 | `PIVOT_IP_RECORD_LIMIT` | 2,000 | DNSDB records fetched per pivot IP |

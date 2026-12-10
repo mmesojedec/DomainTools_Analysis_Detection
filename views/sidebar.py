@@ -118,8 +118,8 @@ class LookupSettings:
 ANALYST_KEY = "analyst_mode"
 STICKY_KEYS = (*COLLECTION_DEFAULTS, *(spec.state_key for spec in THRESHOLD_SPECS), ANALYST_KEY, "analysis_window",
                "analysis_window_range", "display_timezone", "use_case", "profile_domain", UNICODE_KEY,
-               "irisql_query", "irisql_max_results", "irisql_sort", "irisql_preselect",   # IrisQL search (irisql_view)
-               "certsql_query", "certsql_max_results", "certsql_sort", "certsql_sort_order", "certsql_preselect", "certsql_fields",   # CertsQL (certsql_view)
+               "irisql_query", "irisql_max_results", "irisql_max_results_mode", "irisql_sort", "irisql_preselect",   # IrisQL search (irisql_view)
+               "certsql_query", "certsql_max_results", "certsql_max_results_mode", "certsql_sort", "certsql_sort_order", "certsql_preselect", "certsql_fields",   # CertsQL (certsql_view)
                "irisql_analyze_scope", "certsql_analyze_scope",   # domains / IPs / both (analyze_selection)
                "dnsdb_search_value", "dnsdb_search_mode", "dnsdb_search_field", "dnsdb_search_rrtype",   # DNSDB (dnsdb_view)
                "dnsdb_search_limit", "dnsdb_search_preselect", "dnsdb_search_aggregated", "dnsdb_analyze_scope",

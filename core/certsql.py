@@ -618,8 +618,10 @@ def error_hint(error, query=""):
         if f"({code})" in text or f"code: {code}" in text:
             return hint
     if re.search(r"\b50[234]\b", text) or "timed out" in text.lower() or "Connection error" in text:
-        return ("The Certificates API (technology preview) is not answering right now; the query itself may be fine. "
-                "Try again in a few minutes. Successful searches are cached, so a retry costs nothing for them.")
+        return ("The Certificates API (technology preview) is not answering right now; the query itself may be fine, "
+                "and how many certificates you fetch does not change it (each request asks for at most 500). Try "
+                "again in a few minutes: a search that timed out often answers quickly the next time. Successful "
+                "searches are cached, so a retry costs nothing for them.")
     if "HTTP 400" in text:
         return "The query was rejected; the message names the line or value. The checks above the Search button " \
                "follow the CertsQL field catalog."

@@ -15,6 +15,33 @@ def split():
     return st.columns([11, 9], gap="medium")
 
 
+FETCH_MODES = ("Up to", "All matches")
+
+
+def fetch_count(container, noun, key, default, limit, every, page_size, request):
+    """
+    How many results to fetch: a number (*Up to*, at most `limit`) or every match (*All matches*: page after page
+    until the last one, stopping at `every` as a safety net). Either way the pages stop at that count: the search
+    never waits for more than it asked for. Returns the count. `key` holds the number, `key`_mode the choice.
+    """
+    mode_key = f"{key}_mode"
+    if st.session_state.get(mode_key) not in FETCH_MODES:
+        st.session_state[mode_key] = FETCH_MODES[0]
+    st.session_state.setdefault(key, default)
+    with container:
+        mode = st.segmented_control(
+            f"{noun.capitalize()} to fetch", FETCH_MODES, key=mode_key,
+            help=f"**Up to**: pages of {page_size:,} {noun} are requested until this many (each page is one "
+                 f"{request}); with a number up to {page_size:,} that is a single request, like a curl with `limit`. "
+                 f"**All matches**: every page until the last match, stopping at {every:,} {noun}.")
+        if mode == FETCH_MODES[1]:
+            st.caption(f"Every match, {page_size:,} per request, up to {every:,} {noun}: a broad search takes many "
+                       "requests and a while.")
+            return every
+        return st.number_input(f"{noun.capitalize()} to fetch (number)", min_value=1, max_value=limit, step=100,
+                               key=key, label_visibility="collapsed")
+
+
 def code_panel(commands, key, height=CODE_HEIGHT):
     """The same search outside the app: one tab per command (curl first), each scrolling inside a fixed height."""
     st.markdown("**The same search outside the app**",
