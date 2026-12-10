@@ -4,7 +4,7 @@ import re
 import pandas as pd
 
 from core.helpers import is_ip_address, optional_bool, safe_bool
-from core.intel_data import CHROME_P256_CUTOFF, KNOWN_C2_SUBJECTS, P256_CA_ISSUERS, P256_CA_NAME
+from core.intel_data import CHROME_P256_CUTOFF, DISTRUSTED_CAS, KNOWN_C2_SUBJECTS, P256_CA_ISSUERS, P256_CA_NAME
 
 # Issuer name fragments (CN / O / DN, lowercase) of publicly trusted CAs and their intermediates
 PUBLIC_CA_MARKERS = (
@@ -142,6 +142,138 @@ def chrome_p256_ca(cert, cutoff=CHROME_P256_CUTOFF):
                                   f"issuing CA very likely has a P-256 key, and valid until {end:%Y-%m-%d}. Check the "
                                   "chain's CA keys.", False)
     return None
+
+
+def _when(value):
+    stamp = pd.to_datetime(value, errors="coerce", utc=True)
+    return pd.NaT if pd.isna(stamp) else stamp
+
+
+def _first_date(cert, *keys):
+    return next((d for d in (_when(cert.get(k)) for k in keys if not _empty_value(cert.get(k))) if pd.notna(d)), pd.NaT)
+
+
+def _empty_value(value):
+    if isinstance(value, (list, tuple, dict)):
+        return not value
+    return value is None or (not isinstance(value, str) and pd.isna(value)) or str(value).strip() == ""
+
+
+def earliest_sct(cert):
+    """The earliest Signed Certificate Timestamp (UTC), from the certificate's SCT list; NaT without one."""
+    scts = cert.get("Signed Certificate Timestamps")
+    if isinstance(scts, dict):
+        scts = [scts]
+    if not isinstance(scts, (list, tuple)) or not scts:
+        return pd.NaT
+    stamps = [_when(s.get("timestamp") if isinstance(s, dict) else s) for s in scts]
+    stamps = [s for s in stamps if pd.notna(s)]
+    return min(stamps) if stamps else pd.NaT
+
+
+def distrusted_ca_entry(cert):
+    """The DISTRUSTED_CAS entry whose CA issued the certificate (by issuer CN / O / DN), else None."""
+    if cert_is_self_signed(cert):
+        return None
+    text = " ".join(str(cert.get(k) or "").lower() for k in ("Issuer", "Issuer Org", "Issuer DN"))
+    for entry in DISTRUSTED_CAS:
+        if not any(marker in text for marker in entry["markers"]):
+            continue
+        is_ecc = bool(re.search(r"\becc\b|ecdsa", text))
+        if entry["ecc"] is None or entry["ecc"] == is_ecc:
+            return entry
+    return None
+
+
+def distrusted_ca(cert, now=None):
+    """
+    (entry, finding, sure) when a browser does not trust the certificate, or will stop trusting it while it is still
+    valid, because of its issuing CA (DISTRUSTED_CAS); else None. sure: False when the issue date comes from Not Before
+    rather than an SCT, or the entry notes the chain needs checking.
+    """
+    entry = distrusted_ca_entry(cert)
+    if not entry:
+        return None
+    now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
+    end =_first_date(cert, "Not After", "Not After Date")
+    cutoff = pd.Timestamp(entry["date"], tz="UTC") + pd.Timedelta(hours=23, minutes=59, seconds=59)
+    if pd.isna(end) or end < now:
+        return None
+    when = "since" if cutoff <= now else "from"
+    if entry["kind"] == "removed":
+        if end <= cutoff:
+            return None
+        finding = (f"{entry['browser']} removed the root of {entry['ca']} on {entry['date']} ({entry['why']}): this "
+                   f"certificate, valid until {end:%Y-%m-%d}, is not trusted {when} then. Replace it from another CA.")
+        return entry, finding, False
+    sct = earliest_sct(cert)
+    issued = sct if pd.notna(sct) else _first_date(cert, "Not Before", "Not Before Date")
+    if pd.isna(issued) or issued <= cutoff:
+        return None
+    basis = "its earliest SCT" if pd.notna(sct) else "its Not Before date (no SCT)"
+    finding = (f"{entry['browser']} does not trust {entry['ca']} certificates logged after {entry['date']} "
+               f"({entry['why']}): this one, by {basis} {issued:%Y-%m-%d}, is not trusted, though valid until "
+               f"{end:%Y-%m-%d}. Replace it from another CA." + (f" {entry['note']}" if entry["note"] else ""))
+    return entry, finding, pd.notna(sct) and "check the chain" not in entry["note"].lower()
+
+
+def distrust_calendar(now=None):
+    """The browser distrust actions as a table, by date: Date, CA, Browser, Action, Status, Why, Note, Source (the
+    P-256 CA cutoff included)."""
+    now = pd.Timestamp.now() if now is None else pd.Timestamp(now)
+    now = now.tz_convert(None) if now.tzinfo else now
+    rows =[{"Date": e["date"], "CA": e["ca"], "Browser": e["browser"],
+             "Action": "Root removed: every certificate breaks" if e["kind"] == "removed"
+             else "Certificates logged after this date are not trusted",
+             "Why": e["why"], "Note": e["note"], "Source": e["source"]} for e in DISTRUSTED_CAS]
+    rows.append({"Date": CHROME_P256_CUTOFF, "CA": "Any CA with an ECDSA P-256 key", "Browser": "Chrome",
+                 "Action": "CA keys using ECDSA P-256 are not trusted", "Why": "Chrome's new CA key requirements",
+                 "Note": "Google Trust Services WE1 is one such CA.", "Source": ""})
+    frame = pd.DataFrame(rows).sort_values("Date", kind="stable").reset_index(drop=True)
+    frame.insert(2, "Status", ["In effect" if pd.Timestamp(d) <= now else "Upcoming" for d in frame["Date"]])
+    return frame
+
+
+def ca_key(cert):
+    """(key, label) naming the certificate's CA: its family (Let's Encrypt, DigiCert, ...) or its issuer organization."""
+    key, label = issuer_family(cert)
+    if key != "other":
+        return key, label
+    org = str(cert.get("Issuer Org") or "").strip() or str(cert.get("Issuer") or "").strip()
+    return "other:" + org.lower(), org or label
+
+
+def new_ca_certificates(certs, now=None, baseline_certs=3, baseline_days=90, recent_days=180,
+                        parallel_days=1):
+    """
+    The first certificate from each CA a domain never used before, among `certs` (records of one domain's
+    certificates), when the domain already had a settled set of CAs: at least `baseline_certs` earlier certificates
+    (issued more than `parallel` before it) over at least `baseline_days` days, and the new one issued in the last
+    `recent_days`. Newest first: [{cert, issued, key, label, usual (CA labels), before (count), since (first date)}].
+    Self-signed certificates are left out.
+    """
+    now = pd.Timestamp.now() if now is None else pd.Timestamp(now)
+    now = now.tz_convert(None) if now.tzinfo else now
+    rows = []
+    for cert in certs:
+        issued = _first_date(cert, "Not Before Date", "Not Before")
+        if pd.notna(issued) and not cert_is_self_signed(cert):
+            rows.append((issued.tz_convert(None), *ca_key(cert), cert))
+    rows.sort(key=lambda row: row[0])
+    seen, found = set(), []
+    for issued, key, label, cert in rows:
+        if key in seen:
+            continue
+        seen.add(key)
+        before = [row for row in rows if row[0] < issued - pd.Timedelta(days=parallel_days)]
+        if len(before) < baseline_certs or (before[-1][0] - before[0][0]).days < baseline_days:
+            continue
+        if issued < now - pd.Timedelta(days=recent_days):
+            continue
+        found.append({"cert": cert, "issued": issued, "key": key, "label": label,
+                      "usual": sorted({row[2] for row in before}), "before": len(before), "since": before[0][0]})
+    return sorted(found, key=lambda item: item["issued"], reverse=True)
 
 
 def key_usage_without_signature(cert):

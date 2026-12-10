@@ -804,6 +804,11 @@ below.
     SHA-384). The site's own key is not part of Chrome's rule, and a chain through a P-256 root or cross-certificate
     (Amazon Root CA 3, GlobalSign ECC Root CA – R4, e-Szigno Root CA 2017) doesn't show in the certificate's fields;
     the alert *Chrome P-256 CA Distrust* says the same, for context only (not scored);
+  - *Medium*: issued by a CA a browser distrusts while the certificate is still valid: Entrust (logged after
+    2024-11-11), Chunghwa Telecom and Netlock (after 2025-07-31), Firmaprofesional (after 2026-09-30), eMudhra emSign
+    G1 (after 2026-11-16), or the removed emSign ECC Root CA – G3 (every certificate). The log date is the earliest
+    SCT, else Not Before. The alert *Distrusted CA Certificate* says the same, for context only (not scored); the
+    actions, with dates and sources, are `DISTRUSTED_CAS` in `core/intel_data.py`;
   - wildcard, more than 50 SANs, or IP addresses in the SANs;
   - a public key reused by other certificates.
 

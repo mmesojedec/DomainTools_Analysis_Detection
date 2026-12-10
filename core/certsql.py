@@ -238,7 +238,12 @@ def examples(today=None):
         "Issued by Google Trust Services WE1 (P-256 CA), still valid on 2027-03-15":
             'issuer_common_name equals "WE1"\nAND\nsan_dns ends_with ".domaintools.com"\nAND\n'
             'validity_not_after greater_than "2027-03-15"',
-        "Self-signed, still valid": f'is_self_signed equals true\nAND\nvalidity_not_after greater_than "{now}"\nAND\n'
+        "Issued by a CA browsers distrust, still valid":
+            'issuer_organization contains "Entrust"\nissuer_organization contains "Chunghwa"\n'
+            'issuer_organization contains "NetLock"\nissuer_organization contains "Firmaprofesional"\n'
+            'issuer_organization contains "eMudhra"\nissuer_common_name contains "emSign"\nAND\n'
+            f'validity_not_after greater_than "{now}"\nAND\nis_precertificate equals false',
+        "Self-signed, still valid":f'is_self_signed equals true\nAND\nvalidity_not_after greater_than "{now}"\nAND\n'
                                     'san_dns contains "login"',
         "Weak RSA keys, still valid": 'public_key_algorithm equals "rsa"\nAND\npublic_key_bits less_than 2048\nAND\n'
                                       f'validity_not_after greater_than "{now}"',

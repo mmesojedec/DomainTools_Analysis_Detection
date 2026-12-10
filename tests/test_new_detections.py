@@ -281,3 +281,58 @@ def test_chrome_p256_ca_distrust_is_informational():
     run_row.pop("Not After")
     assert chrome_p256_ca(run_row)   # a run's rows carry the parsed date
     assert chrome_p256_ca({**we1, "Issuer": "R11", "Signature Algo": "sha256WithRSAEncryption"}) is None
+
+
+def test_distrusted_ca_by_sct_date_and_removed_root():
+    from core import cert_profile as cp
+    from core.cert_utils import distrust_calendar, distrusted_ca
+    from core.intel_data import INFORMATIONAL_RULES
+    now = pd.Timestamp("2026-12-10")
+    entrust = _cert(**{"Issuer": "Entrust Certification Authority - L1K", "Issuer Org": "Entrust, Inc.",
+                       "Not Before Date": pd.Timestamp("2025-01-10"), "Not After Date": pd.Timestamp("2027-01-10"),
+                       "Signed Certificate Timestamps": [{"timestamp": "2025-01-10T00:00:00Z"}]})
+    entry, finding, _ = distrusted_ca(entrust, now=now)
+    assert entry["ca"] == "Entrust" and "2024-11-11" in finding and "earliest SCT" in finding
+    assert distrusted_ca({**entrust, "Signed Certificate Timestamps": [{"timestamp": "2024-10-01T00:00:00Z"}]},
+                         now=now) is None   # logged before the cutoff: trusted until it expires
+    assert distrusted_ca({**entrust, "Not After Date": pd.Timestamp("2026-12-01")}, now=now) is None   # expired
+    g3 = _cert(**{"Issuer": "emSign ECC CA - G3", "Issuer Org": "eMudhra Technologies Limited",
+                  "Not Before Date": pd.Timestamp("2026-06-01"), "Not After Date": pd.Timestamp("2027-06-01")})
+    assert distrusted_ca(g3, now=now)[0]["kind"] == "removed"
+    g1 = {**g3, "Issuer": "emSign SSL CA - G1", "Not Before Date": pd.Timestamp("2026-06-01")}
+    assert distrusted_ca(g1, now=now) is None   # G1 before its 2026-11-16 cutoff
+    assert distrusted_ca({**g1, "Not Before Date": pd.Timestamp("2026-11-20")}, now=now)[0]["date"] == "2026-11-16"
+    assert distrusted_ca(_cert(**{"Not After Date": pd.Timestamp("2027-01-01")}), now=now) is None   # Let's Encrypt
+    alerts = detect_threat_flags(pd.DataFrame(), {"risk_score": 0}, ssl_df=pd.DataFrame([entrust])).alerts
+    assert "Distrusted CA Certificate" in set(alerts["Threat Type"]) and "Distrusted CA Certificate" in INFORMATIONAL_RULES
+    assert any("Entrust" in f for f in cp.flags(entrust, now=now)["Finding"])
+    calendar = distrust_calendar(now=now)
+    assert list(calendar["Date"]) == sorted(calendar["Date"]) and "Upcoming" in set(calendar["Status"])
+    assert calendar.loc[calendar["CA"] == "Entrust", "Status"].iloc[0] == "In effect"
+
+
+def _issuer_history(new_issuer="DigiCert Global G2 TLS RSA SHA256 2020 CA1", new_org="DigiCert Inc",
+                    new_date="2026-05-20"):
+    certs = [_cert(**{"Hash": f"h{i}", "Not Before Date": pd.Timestamp(d), "Not After Date": pd.Timestamp(d) + pd.Timedelta(days=90)})
+             for i, d in enumerate(["2025-09-01", "2025-12-01", "2026-03-01"])]
+    certs.append(_cert(**{"Hash": "new", "Issuer": new_issuer, "Issuer Org": new_org,
+                          "Not Before Date": pd.Timestamp(new_date), "Not After Date": pd.Timestamp(new_date) + pd.Timedelta(days=90)}))
+    return pd.DataFrame(certs)
+
+
+def test_new_ca_for_domain_and_with_new_name_servers():
+    from core.threat_detection.ssl_rules import rule_new_issuer
+    c = ctx()
+    rule_new_issuer(c, _issuer_history())
+    assert types(c) == {"New CA for Domain"} and "DigiCert" in c.alerts[0]["Threat Logic"]
+    ns = events([{"Domain": "a.com", "Date": "2025-08-01", "Field": "NS", "Value": "ns1.registrar-dns.net"},
+                 {"Domain": "a.com", "Date": "2026-05-15", "Field": "NS", "Value": "ns1.evil-dns.ru"}])
+    hijack = ctx(events=ns)
+    rule_new_issuer(hijack, _issuer_history())
+    assert types(hijack) == {"New CA after Name Server Change"} and "evil-dns.ru" in hijack.alerts[0]["Threat Logic"]
+    quiet = ctx()
+    rule_new_issuer(quiet, _issuer_history(new_issuer="R10", new_org="Let's Encrypt"))   # the usual CA
+    assert not quiet.alerts
+    old = ctx()
+    rule_new_issuer(old, _issuer_history(new_date="2025-10-01"))   # too little history before it
+    assert not old.alerts

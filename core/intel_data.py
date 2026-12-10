@@ -256,6 +256,36 @@ P256_CA_NAME = r"\b(?:ecdsa|ecc)[ -]?256\b|\bp-?256\b"
 # Roots with a P-256 key in Chrome's root store, for reading a chain (a leaf names only its issuer)
 P256_ROOTS = ("Amazon Root CA 3", "GlobalSign ECC Root CA - R4", "e-Szigno Root CA 2017")
 
+# CAs that browsers have stopped trusting, or are phasing out, in the Chrome Root Store. A leaf names only its issuing
+# CA, so a CA is recognized by issuer text (CN / O / DN, lowercase fragments in `markers`); `ecc` (True / False / None)
+# narrows an entry to the CA's ECC or non-ECC names. kind "sct_after": certificates whose earliest SCT (else Not
+# Before) is after `date` are not trusted, older ones stay trusted until they expire; kind "removed": the root left the
+# store on `date`, so every certificate still valid then breaks. Editable; verify against the source before acting.
+DISTRUSTED_CAS = (
+    {"ca": "Entrust", "markers": ("entrust",), "ecc": None, "kind": "sct_after", "date": "2024-11-11",
+     "browser": "Chrome 131 and later", "why": "a pattern of compliance failures",
+     "note": "Entrust-branded certificates issued through another CA's root since then are not affected: check the chain.",
+     "source": "https://security.googleblog.com/2024/06/sustaining-digital-certificate-security.html"},
+    {"ca": "Chunghwa Telecom", "markers": ("chunghwa",), "ecc": None, "kind": "sct_after", "date": "2025-07-31",
+     "browser": "Chrome 139 and later", "why": "a pattern of compliance failures", "note": "",
+     "source": "https://security.googleblog.com/2025/05/sustaining-digital-certificate-security-chrome-root-store-changes.html"},
+    {"ca": "Netlock", "markers": ("netlock",), "ecc": None, "kind": "sct_after", "date": "2025-07-31",
+     "browser": "Chrome 139 and later", "why": "a pattern of compliance failures", "note": "",
+     "source": "https://security.googleblog.com/2025/05/sustaining-digital-certificate-security-chrome-root-store-changes.html"},
+    {"ca": "Firmaprofesional", "markers": ("firmaprofesional",), "ecc": None, "kind": "sct_after", "date": "2026-09-30",
+     "browser": "Chrome", "why": "subordinate CAs and certificate records tied to the wrong root",
+     "note": "Firmaprofesional accepted the phase-out and will not seek continued inclusion.",
+     "source": "https://groups.google.com/a/ccadb.org/g/public"},
+    {"ca": "eMudhra (emSign ECC Root CA - G3)", "markers": ("emsign", "emudhra"), "ecc": True, "kind": "removed",
+     "date": "2026-10-27", "browser": "Chrome", "why": "private keys of its subordinate CAs were compromised (weak entropy)",
+     "note": "Recognized by an ECC emSign / eMudhra issuer name: check the chain.",
+     "source": "https://blog.google/security/protecting-chrome-and-android-users-from-compromised-emudhra-intermediate-ca-certificates/"},
+    {"ca": "eMudhra (emSign Root CA - G1)", "markers": ("emsign", "emudhra"), "ecc": False, "kind": "sct_after",
+     "date": "2026-11-16", "browser": "Chrome 153 and later", "why": "compromised eMudhra subordinate CAs",
+     "note": "Chrome is still reviewing eMudhra's other CA certificates.",
+     "source": "https://blog.google/security/protecting-chrome-and-android-users-from-compromised-emudhra-intermediate-ca-certificates/"},
+)
+
 # JA4X fingerprints of dual-use tools: legitimate software that attackers also run for tunnels and remote access.
 # Editable; verify before acting.
 DUAL_USE_JA4X = {
@@ -397,6 +427,9 @@ RULE_METADATA = {
     "Known C2 Certificate Fingerprint (JA4X)": ("Certificates", "Medium"),
     "Known C2 Certificate Subject": ("Certificates", "Medium"),
     "Chrome P-256 CA Distrust": ("Certificates", "Medium"),
+    "Distrusted CA Certificate": ("Certificates", "Medium"),
+    "New CA for Domain": ("Certificates", "Medium"),
+    "New CA after Name Server Change": ("Certificates", "Medium"),
     "Dual-Use Tool Certificate Fingerprint (JA4X)": ("Certificates", "Low"),
     "Network Device Default Certificate (JA4X)": ("Certificates", "Low"),
     "Code-Generated Certificate Layout (JA4X)": ("Certificates", "Low"),
@@ -454,7 +487,7 @@ SEVERITY_COLORS_ON_DARK = {"Critical": "#f87171", "High": "#fb923c", "Medium-Hig
 SEVERITY_ICONS = {"Critical": "🔴", "High": "🟠", "Medium-High": "🟠", "Medium": "🟡", "Low": "🔵"}   # table cells
 SEVERITY_BADGES = {"Critical": "red", "High": "orange", "Medium-High": "orange", "Medium": "yellow", "Low": "blue"}
 # Shown as alerts but excluded from risk vectors, Unified Risk, and DIF: context, not evidence of abuse
-INFORMATIONAL_RULES = frozenset({"Short-Lived Certificate", "Chrome P-256 CA Distrust"})
+INFORMATIONAL_RULES = frozenset({"Short-Lived Certificate", "Chrome P-256 CA Distrust", "Distrusted CA Certificate"})
 
 # --- ISO 3166-1 alpha-2 -> alpha-3 (for Plotly choropleth maps) ---
 ISO2_TO_ISO3 = {

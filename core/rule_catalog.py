@@ -29,7 +29,8 @@ COLUMN_GUIDE = [
     ("Threat Type", "The detection rule that fired. Each rule is listed in the table below."),
     ("Severity", "Impact if the finding is true, fixed per rule (a few rules raise or lower it; see the Severity column below). "
                  f"Weights {', '.join(f'{k} {v}' for k, v in SEVERITY_WEIGHTS.items())} feed the Unified Risk vectors, "
-                 "except for informational rules (Short-Lived Certificate, Chrome P-256 CA Distrust)."),
+                 "except for informational rules (Short-Lived Certificate, Chrome P-256 CA Distrust, "
+                 "Distrusted CA Certificate)."),
     ("Confidence", "How likely the finding is a true positive. Defaults per rule; some rules adjust it at runtime "
                    "(e.g. fast-flux on CDN IPs is Low, a strong infrastructure cluster is High, a public short-lived IP "
                    "certificate is Low)."),
@@ -384,6 +385,25 @@ RULE_CATALOG = {
                                  "Chrome stops trusting CA keys using ECDSA P-256 on 2027-03-15 and shows a full-page "
                                  "warning; the site needs a certificate from a CA without a P-256 key. An outage risk, "
                                  "not abuse: excluded from risk scores and DIF."),
+    "Distrusted CA Certificate": ("Low (informational, not scored)", "T1588.004 (Obtain Digital Certificates)",
+                                  "Certificate still valid whose issuing CA a browser has removed (every certificate "
+                                  "breaks) or distrusts for certificates logged after a date (earliest SCT, else Not "
+                                  "Before): Entrust, Chunghwa Telecom, Netlock, Firmaprofesional, eMudhra (emSign). "
+                                  "Recognized by issuer name; confidence High with an SCT date, else Medium.",
+                                  "Visitors get a full-page warning; the site needs a certificate from another CA. An "
+                                  "outage risk, not abuse: excluded from risk scores and DIF. The list is in "
+                                  "core/intel_data.py (DISTRUSTED_CAS)."),
+    "New CA for Domain": ("Medium", "T1588.004 (Obtain Digital Certificates)",
+                          "First certificate from a CA the domain never used, issued in the last 180 days, when the "
+                          "domain had at least 3 earlier certificates from other CAs over at least 90 days. Low "
+                          "confidence when a large DNS provider took over the name servers at the same time.",
+                          "Usually a planned change of CA, but a rogue certificate after a registry, registrar or "
+                          "DNS hijack looks the same: confirm with the owner."),
+    "New CA after Name Server Change": ("High", "T1584.002 (Compromise Infrastructure: DNS Server)",
+                                        "New CA for Domain, and a name server provider (not a large DNS provider "
+                                        "or parking) first seen within 14 days of the issuance.",
+                                        "Whoever controls DNS can pass a CA's domain validation: a new CA together "
+                                        "with new name servers is the pattern of a DNS or registry hijack."),
     "Mega-SAN Cluster (Bulk Infrastructure)": ("High", "T1583.001 (Acquire Infrastructure)",
                                                "One certificate covers at least Mega-SAN Min Root Domains registrable domains. Low confidence "
                                                "on CDN / shared-hosting certificates (Cloudflare, cPanel, ...).",

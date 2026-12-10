@@ -18,6 +18,7 @@ from core.cert_utils import (
     cabf_limit_text,
     cabf_max_validity,
     chrome_p256_ca,
+    distrusted_ca,
     is_weak_public_key,
     key_usage_without_signature,
     known_c2_subject,
@@ -354,6 +355,9 @@ def flags(cert, now=None, related=None):
     p256 = chrome_p256_ca(cert)
     if p256:
         add("Medium" if p256[2] else "Low", p256[0], p256[1])
+    distrust = distrusted_ca(cert, now=now)
+    if distrust:
+        add("Medium", "Issuer", distrust[1])
     if key_usage_without_signature(cert):
         add("Medium", "Key Usage", "Key usage without digital signature: modern TLS needs the server to sign, and public "
                                    "CAs always allow it; tools that make their own certificates may not")

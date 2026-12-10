@@ -15,16 +15,19 @@ from core.cert_utils import (  # noqa: F401 (CABF_* re-exported for older import
     cert_ip_names,
     cert_is_self_signed,
     chrome_p256_ca,
+    distrusted_ca,
     is_weak_public_key,
     key_usage_without_signature,
     known_c2_subject,
+    new_ca_certificates,
     publicly_trusted,
 )
 from core.helpers import hostname_matches, is_ip_address, registrable_domain
 from core.ja4x import cert_ja4x, generated_layout, known_ja4x, layout_note
-from core.network_intel import explode_ip_events
+from core.network_intel import explode_ip_events, is_large_dns_provider, is_parking_ns
 from core.self_signed import assess as assess_self_signed
 from core.threat_detection.context import evidence_record, fmt_ts, host_keys
+from core.threat_detection.lifecycle_rules import ns_rows
 
 SHA1_SUNSET = pd.Timestamp("2017-01-01")
 BACKDATE_HOURS = 48          # Not Before this much earlier than the first CT log timestamp: backdated
@@ -37,6 +40,10 @@ DEFAULT_SUBJECT_ORGS = ("acme co",)  # whole organization only: Go's test certif
 SHARED_HOSTING_CERT_MARKERS = ("cloudflare", "sni.cloudflaressl", "cpanel", "incapsula", "imperva", "fastly", "akamai")
 EARLY_REPLACEMENT_REMAINING = 0.5            # previous certificate still had more than this share of its validity left
 PARALLEL_ISSUANCE = pd.Timedelta(days=1)    # certificates issued this close together are parallel, not replacements
+NEW_CA_BASELINE_CERTS = 3       # certificates the domain had before, from other CAs, for a "usual CAs" baseline ...
+NEW_CA_BASELINE_DAYS = 90       # ... issued over at least this many days
+NEW_CA_RECENT_DAYS = 180        # only a new CA whose first certificate is this recent is reported
+NEW_CA_NS_WINDOW = pd.Timedelta(days=14)   # a name server provider first seen this close to the issuance
 
 
 
@@ -221,6 +228,22 @@ def rule_chrome_p256(ctx, cert, info):
         finding + " Informational: an outage risk for the site, not evidence of abuse; not used in risk scores or DIF.",
         f"Issuer: {info['issuer'] or 'N/A'}\nSignature Algorithm: {cert.get('Signature Algo') or 'N/A'}\n"
         f"Not After: {cert.get('Not After') or 'N/A'}\nCommon Name: {info['cn'] or 'N/A'}\nCert Hash: {cert.get('Hash')}",
+        confidence="High" if sure else "Medium")
+
+
+def rule_distrusted_ca(ctx, cert, info):
+    """Informational: a browser does not trust the certificate's CA, or stops trusting it while the certificate is
+    still valid (DISTRUSTED_CAS); an outage risk, not abuse, so this is excluded from risk scores and DIF."""
+    found = distrusted_ca(cert, now=ctx.now)
+    if not found:
+        return
+    entry, finding, sure = found
+    ctx.add(
+        "Distrusted CA Certificate", "Low", "T1588.004 (Obtain Digital Certificates)",
+        finding + " Informational: an outage risk for the site, not evidence of abuse; not used in risk scores or DIF.",
+        f"Issuer: {info['issuer'] or 'N/A'}\nIssuer Org: {cert.get('Issuer Org') or 'N/A'}\nCA action: {entry['ca']}, "
+        f"{entry['date']} ({entry['browser']})\nNot After: {cert.get('Not After') or cert.get('Not After Date') or 'N/A'}\n"
+        f"Common Name: {info['cn'] or 'N/A'}\nCert Hash: {cert.get('Hash')}\nSource: {entry['source']}",
         confidence="High" if sure else "Medium")
 
 
@@ -529,6 +552,7 @@ PER_CERT_RULES = (
     rule_generated_ja4x,
     rule_short_lived,
     rule_chrome_p256,
+    rule_distrusted_ca,
     rule_mega_san,
     rule_bare_ip_certificate,
     rule_cn_mismatch,
@@ -600,6 +624,58 @@ def rule_certificate_churn(ctx, certs):
             return
 
 
+def _new_ns_provider(ctx, issued):
+    """(provider, first seen) of a name server provider first seen within NEW_CA_NS_WINDOW of `issued`, else None."""
+    rows = ns_rows(ctx)
+    if rows.empty:
+        return None
+    first = rows.groupby("Provider", sort=False)["Date"].min()
+    if (first < issued - NEW_CA_NS_WINDOW).sum() == 0:
+        return None   # no earlier name servers to compare with: the domain's history starts here
+    near = first[(first >= issued - NEW_CA_NS_WINDOW) & (first <= issued + NEW_CA_NS_WINDOW)]
+    near = near[[not is_parking_ns(p) for p in near.index]]
+    return (near.index[0], near.iloc[0]) if not near.empty else None
+
+
+def rule_new_issuer(ctx, certs):
+    """
+    A certificate from a CA the domain never used before, when it had a settled set of CAs (NEW_CA_BASELINE_CERTS
+    certificates over NEW_CA_BASELINE_DAYS days). Worse when a name server provider first appears around the same
+    time: whoever controls DNS can pass a CA's domain validation, as in registry or registrar hijacks.
+    """
+    if ctx.is_ip:
+        return
+    found = new_ca_certificates(certs.to_dict("records"), ctx.now, NEW_CA_BASELINE_CERTS, NEW_CA_BASELINE_DAYS,
+                                NEW_CA_RECENT_DAYS, PARALLEL_ISSUANCE.days)
+    for item in found[:3]:
+        cert, issued, label, usual, before, since = (item[k] for k in ("cert", "issued", "label", "usual", "before",
+                                                                       "since"))
+        names = ", ".join(cert_alt_names(cert)[:5]) or str(cert.get("Common Name") or "N/A")
+        ns = _new_ns_provider(ctx, issued)
+        iocs = (f"New CA: {label}\nIssued: {fmt_ts(issued, '%Y-%m-%d')}\nNames: {names}\nUsual CAs: {', '.join(usual)} "
+                f"({before} earlier certificates since {fmt_ts(since, '%Y-%m-%d')})\nCert Hash: {cert.get('Hash')}")
+        evidence = [cert_evidence(cert)]
+        if ns and not is_large_dns_provider(ns[0]):
+            provider, first = ns
+            ctx.add(
+                "New CA after Name Server Change", "High", "T1584.002 (Compromise Infrastructure: DNS Server)",
+                f"{label} issued a certificate on {fmt_ts(issued, '%Y-%m-%d')}, a CA the domain never used before "
+                f"(it used {', '.join(usual)}), and the name servers moved to {provider} on "
+                f"{fmt_ts(first, '%Y-%m-%d')}. Whoever controls DNS can pass a CA's domain validation: check that "
+                "the owner made both changes.",
+                iocs + f"\nNew name servers: {provider} (first seen {fmt_ts(first, '%Y-%m-%d')})",
+                flag="new_ca_dns", evidence=evidence + [evidence_record(first, "NS", provider)])
+        else:
+            moved = (f" The name servers moved to {ns[0]} on {fmt_ts(ns[1], '%Y-%m-%d')}, a large DNS provider: a "
+                     "planned migration is the usual reason.") if ns else ""
+            ctx.add(
+                "New CA for Domain", "Medium", "T1588.004 (Obtain Digital Certificates)",
+                f"{label} issued a certificate on {fmt_ts(issued, '%Y-%m-%d')}, a CA the domain never used before "
+                f"(it used {', '.join(usual)}). A new CA is often a planned change, but it is also what a hijacked "
+                f"domain or a rogue certificate looks like: confirm with the owner.{moved}",
+                iocs, flag="new_ca", confidence="Low" if ns else None, evidence=evidence)
+
+
 def run_ssl_rules(ctx):
     certs = ctx.ssl
     if certs.empty:
@@ -638,3 +714,4 @@ def run_ssl_rules(ctx):
             ctx.evidence_scope = None
 
     rule_certificate_churn(ctx, unique_certs)
+    rule_new_issuer(ctx, unique_certs)

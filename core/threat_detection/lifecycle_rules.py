@@ -59,7 +59,8 @@ def rule_disposable_registrant(ctx):
         )
 
 
-def _ns_rows(ctx):
+def ns_rows(ctx):
+    """The domain's name server events, one row per provider (registrable domain), oldest first."""
     ev = ctx.events
     if ev.empty:
         return ev
@@ -76,7 +77,7 @@ def _providers(value):
 
 def rule_ns_churn(ctx):
     """Several different name server providers within 30 days: the domain keeps moving its DNS."""
-    rows = _ns_rows(ctx)
+    rows = ns_rows(ctx)
     if rows.empty:
         return
     dates, providers = rows["Date"].tolist(), rows["Provider"].tolist()
@@ -114,7 +115,7 @@ def rule_transfer_then_ns(ctx):
     transfers = ev[fields.str.contains("REGISTRAR", na=False)]
     if transfers.empty:
         return
-    ns = _ns_rows(ctx)
+    ns = ns_rows(ctx)
     for _, change in transfers.iterrows():
         after = ns[(ns["Date"] > change["Date"]) & (ns["Date"] <= change["Date"] + pd.Timedelta(days=TRANSFER_NS_DAYS))]
         after = after[~after["Provider"].map(lambda p: is_large_dns_provider(p) or is_parking_ns(p))]
