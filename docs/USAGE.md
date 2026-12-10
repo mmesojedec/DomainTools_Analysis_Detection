@@ -807,7 +807,8 @@ below.
   - *Medium*: issued by a CA a browser distrusts while the certificate is still valid: Entrust (logged after
     2024-11-11), Chunghwa Telecom and Netlock (after 2025-07-31), Firmaprofesional (after 2026-09-30), eMudhra emSign
     G1 (after 2026-11-16), or the removed emSign ECC Root CA – G3 (every certificate). The log date is the earliest
-    SCT, else Not Before. The alert *Distrusted CA Certificate* says the same, for context only (not scored); the
+    SCT, else Not Before; an ECDSA signature counts as the ECC hierarchy, and certificates never publicly trusted (no
+    embedded SCTs) are left out. The alert *Distrusted CA Certificate* says the same, for context only (not scored); the
     actions, with dates and sources, are `DISTRUSTED_CAS` in `core/intel_data.py`;
   - wildcard, more than 50 SANs, or IP addresses in the SANs;
   - a public key reused by other certificates.

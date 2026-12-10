@@ -179,7 +179,9 @@ def distrusted_ca_entry(cert):
     for entry in DISTRUSTED_CAS:
         if not any(marker in text for marker in entry["markers"]):
             continue
-        is_ecc = bool(re.search(r"\becc\b|ecdsa", text))
+        signature = str(cert.get("Signature Algo") or "").lower()
+        # an ECDSA-signed leaf comes from an ECC intermediate, under an ECC root: CA names don't always say "ECC"
+        is_ecc = bool(re.search(r"\becc\b|ecdsa", text)) or "ecdsa" in signature
         if entry["ecc"] is None or entry["ecc"] == is_ecc:
             return entry
     return None
@@ -188,11 +190,12 @@ def distrusted_ca_entry(cert):
 def distrusted_ca(cert, now=None):
     """
     (entry, finding, sure) when a browser does not trust the certificate, or will stop trusting it while it is still
-    valid, because of its issuing CA (DISTRUSTED_CAS); else None. sure: False when the issue date comes from Not Before
+    valid, because of its issuing CA (DISTRUSTED_CAS); else None. A certificate that was never publicly trusted (the
+    source reports no embedded SCTs and nothing marks a public CA) is left out. sure: False when the issue date comes from Not Before
     rather than an SCT, or the entry notes the chain needs checking.
     """
     entry = distrusted_ca_entry(cert)
-    if not entry:
+    if not entry or publicly_trusted(cert) is False:   # never publicly trusted (no SCTs): a browser can't drop it
         return None
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")

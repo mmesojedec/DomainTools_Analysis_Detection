@@ -278,7 +278,7 @@ DISTRUSTED_CAS = (
      "source": "https://groups.google.com/a/ccadb.org/g/public"},
     {"ca": "eMudhra (emSign ECC Root CA - G3)", "markers": ("emsign", "emudhra"), "ecc": True, "kind": "removed",
      "date": "2026-10-27", "browser": "Chrome", "why": "private keys of its subordinate CAs were compromised (weak entropy)",
-     "note": "Recognized by an ECC emSign / eMudhra issuer name: check the chain.",
+     "note": "Recognized by an eMudhra / emSign issuer with an ECC name or an ECDSA signature: check the chain.",
      "source": "https://blog.google/security/protecting-chrome-and-android-users-from-compromised-emudhra-intermediate-ca-certificates/"},
     {"ca": "eMudhra (emSign Root CA - G1)", "markers": ("emsign", "emudhra"), "ecc": False, "kind": "sct_after",
      "date": "2026-11-16", "browser": "Chrome 153 and later", "why": "compromised eMudhra subordinate CAs",

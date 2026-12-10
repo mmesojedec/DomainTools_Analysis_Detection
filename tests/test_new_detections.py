@@ -336,3 +336,14 @@ def test_new_ca_for_domain_and_with_new_name_servers():
     old = ctx()
     rule_new_issuer(old, _issuer_history(new_date="2025-10-01"))   # too little history before it
     assert not old.alerts
+
+
+def test_emudhra_ecc_hierarchy_by_signature():
+    from core.cert_utils import distrusted_ca
+    now = pd.Timestamp("2026-12-10")
+    g3c = _cert(**{"Issuer": "EM DV TLS CA - G3C", "Issuer Org": "eMudhra Inc", "Signature Algo": "ecdsa_with_sha384",
+                   "Not Before Date": pd.Timestamp("2026-09-01"), "Not After Date": pd.Timestamp("2027-09-01")})
+    assert distrusted_ca(g3c, now=now)[0]["kind"] == "removed"   # an ECDSA-signed leaf: the removed ECC root
+    rsa = {**g3c, "Issuer": "EM DV TLS CA - G2A-1", "Signature Algo": "sha384_with_rsa"}
+    assert distrusted_ca(rsa, now=now) is None                   # RSA, logged before the G1 cutoff
+    assert distrusted_ca({**g3c, "Has Embedded SCTs": False}, now=now) is None   # never publicly trusted
