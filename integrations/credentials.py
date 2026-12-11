@@ -22,7 +22,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from config import BGPDB_CONF_FILE, CERT_API_KEY_FILE, CREDENTIALS_FILE, DNSDB_KEY_FILE, DTAPI_FILE, VPNDB_KEY_FILE
+from config import APP_NAME, BGPDB_CONF_FILE, CERT_API_KEY_FILE, CREDENTIALS_FILE, DNSDB_KEY_FILE, DTAPI_FILE, VPNDB_KEY_FILE
 
 ENVIRONMENT, TOML, FILES = "Environment", "credentials.toml", "Files"
 SOURCES = (ENVIRONMENT, TOML, FILES)
@@ -279,7 +279,7 @@ def get_dt_api():
     if not creds:
         return None
     from domaintools import API
-    return API(creds[0], creds[1], app_name="dt_analytics_detection")
+    return API(creds[0], creds[1], app_name=APP_NAME)
 
 
 def _service_credentials():

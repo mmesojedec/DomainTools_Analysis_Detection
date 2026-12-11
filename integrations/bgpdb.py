@@ -73,7 +73,7 @@ def _session():
         session = requests.Session()
         session.mount("https://", HTTPAdapter(max_retries=retry))
         session.mount("http://", HTTPAdapter(max_retries=retry))
-        session.headers["User-Agent"] = f"{USER_AGENT} (bgpdbq-compatible)"
+        session.headers["User-Agent"] = USER_AGENT
         session.hooks["response"].append(count_response)
         _thread_local.session = session
     return session

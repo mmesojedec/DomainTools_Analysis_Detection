@@ -22,6 +22,9 @@ QUOTA_WARN_PERCENT = 95     # a product (or DNSDB key) this app uses gets a yell
 EXPIRY_WARN_DAYS = 30       # ... and from this many days before it expires (red once used up or expired)
 LOGO_CANDIDATES = [BASE_DIR / name for name in ("domaintools_logo_light.svg", "domaintools_logo.svg", "domaintools_logo.png", "domaintools_logo.jpg")]
 
+# How this app names itself to every service: the DomainTools SDK's app_name and the User-Agent of every HTTP call
+APP_NAME = "dt_analytics_detection"
+
 # --- CREDENTIAL FILES (environment variables take precedence; see integrations/credentials.py) ---
 CREDENTIALS_FILE = Path.home() / ".config" / "dt-analytics" / "credentials.toml"   # override with $DT_CREDENTIALS_FILE
 DTAPI_FILE = Path.home() / ".dtapi"                # username / API key on lines 1-2

@@ -12,9 +12,10 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from config import APP_NAME
 from core.helpers import lookup_name
 
-USER_AGENT = "DT-Analytics-Detection/2.0"
+USER_AGENT = APP_NAME   # the same name as the DomainTools SDK's app_name
 _thread_local = threading.local()
 SDK_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})   # DomainTools SDK errors worth another try
 SDK_ATTEMPTS = 3

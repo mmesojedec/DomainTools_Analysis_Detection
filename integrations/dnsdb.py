@@ -12,7 +12,7 @@ from core.helpers import is_ip_address, normalize_cidr, refang_domain
 from core.pdns_features import build_pdns_frame
 from integrations.cache import FROM_CACHE, cached_fetch
 from integrations.credentials import DNSDB_MISSING, load_dnsdb_key
-from integrations.http import FetchResult, describe_exception, describe_http_status, get_session
+from integrations.http import USER_AGENT, FetchResult, describe_exception, describe_http_status, get_session
 
 DNSDB_BASE_URL = "https://api.dnsdb.info/dnsdb/v2/lookup"
 MAX_BATCH_SIZE = 100000
@@ -164,7 +164,8 @@ def fetch_dnsdb_rate_limit():
     if not api_key:
         return FetchResult("DNSDB rate limit", "key", error=DNSDB_MISSING)
     try:
-        resp = requests.get(RATE_LIMIT_URL, headers={"Accept": "application/x-ndjson", "X-API-Key": api_key},
+        resp = requests.get(RATE_LIMIT_URL, headers={"Accept": "application/x-ndjson", "X-API-Key": api_key,
+                                                     "User-Agent": USER_AGENT},
                             timeout=REQUEST_TIMEOUT)
     except Exception as exc:
         return FetchResult("DNSDB rate limit", "key", error=describe_exception(exc))
