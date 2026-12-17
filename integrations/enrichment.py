@@ -2,6 +2,7 @@
 import pandas as pd
 
 from config import IRIS_INVESTIGATE_BATCH_SIZE, IRISQL_DEFAULT_RESULTS, IRISQL_PAGE_SIZE, PIVOT_RESULT_LIMIT
+from core import cert_sdk
 from core.helpers import refang_domain
 from integrations.cache import cached_fetch
 from integrations.credentials import DTAPI_MISSING, get_dt_api, load_dtapi_credentials
@@ -83,7 +84,7 @@ def fetch_iris_pivot(param, value, limit=PIVOT_RESULT_LIMIT):
 @cached_fetch(group="iris")
 def fetch_irisql(query, max_results=IRISQL_DEFAULT_RESULTS, sort_by="", page_size=IRISQL_PAGE_SIZE):
     """
-    One IrisQL search (Iris Investigate, the query as the POST body with Content-Type application/json): data is the list of matching domain records,
+    One IrisQL search (Iris Investigate, the query as the POST body with Content-Type text/plain): data is the list of matching domain records,
     requested page by page (`position`) until `max_results`; extras: "total" (matching domains in Iris), "pages",
     "message". An error keeps the records of the pages fetched before it.
     """
@@ -115,24 +116,40 @@ def fetch_irisql(query, max_results=IRISQL_DEFAULT_RESULTS, sort_by="", page_siz
                        extras={"total": total, "pages": pages, "message": message})
 
 
+def _irisql_error(status, body):
+    error = body.get("error") if isinstance(body, dict) else None
+    reason = error.get("message") if isinstance(error, dict) else error
+    detail = describe_http_status(status)
+    return IrisQLError(f"{detail}: {reason}" if reason and status not in (401, 403) else detail)
+
+
 def irisql_page(query, params, api_key):
     """
-    One page of an IrisQL search: the query as the POST body with Content-Type application/json (the SDK sends
-    text/plain). Retries on 429 / 5xx come from the shared session. Returns the "response" object; raises
-    IrisQLError with the HTTP status and the API's message when the API refuses the query.
+    One page of an IrisQL search, the query as the POST body with Content-Type text/plain (the Iris Investigate
+    IrisQL documentation): through the DomainTools Python SDK 1.x, `api.iris.iris_investigate(irisql=...)`, when it
+    is installed, else the direct HTTPS request (the curl fallback). Retries on 429 / 5xx: sdk_call, or the shared
+    session. Returns the "response" object; raises IrisQLError with the HTTP status and the API's message when the
+    API refuses the query.
     """
-    resp = get_session().post(IRISQL_URL, params=params, data=query.encode("utf-8"), timeout=IRISQL_TIMEOUT,
-                              headers={"X-Api-Key": api_key, "Content-Type": "application/json",
-                                       "Accept": "application/json"})
-    try:
-        body = resp.json()
-    except ValueError:
-        body = {}
-    if not resp.ok:
-        error = body.get("error") if isinstance(body, dict) else None
-        reason = error.get("message") if isinstance(error, dict) else error
-        detail = describe_http_status(resp.status_code)
-        raise IrisQLError(f"{detail}: {reason}" if reason and resp.status_code not in (401, 403) else detail)
+    api = get_dt_api() if cert_sdk.transport() == cert_sdk.SDK else None   # the Legacy SDK has no api.iris client
+    if api is not None:
+        try:
+            body = sdk_call(lambda: api.iris.iris_investigate(irisql=query, **params).data())
+        except Exception as exc:
+            code = getattr(exc, "code", None)
+            if isinstance(code, int):
+                raise _irisql_error(code, getattr(exc, "reason", None)) from exc
+            raise
+    else:
+        resp = get_session().post(IRISQL_URL, params=params, data=query.encode("utf-8"), timeout=IRISQL_TIMEOUT,
+                                  headers={"X-Api-Key": api_key, "Content-Type": "text/plain",
+                                           "Accept": "application/json"})
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        if not resp.ok:
+            raise _irisql_error(resp.status_code, body)
     if not isinstance(body, dict):
         raise IrisQLError("Invalid JSON response")
     return body.get("response", body) or {}

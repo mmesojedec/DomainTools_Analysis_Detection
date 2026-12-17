@@ -130,9 +130,22 @@ def iris_search_params(search):
     return {param: value}
 
 
-def iris_curl(search):
-    """The Iris Investigate search as a curl command, the key sent as a header (from $DT_API_KEY) as IrisQL does."""
-    query = urlencode(iris_search_params(search))
+def iris_sdk(searches, limit):
+    """The Iris Investigate pivot searches as one Python script with the DomainTools Python SDK 1.x
+    (`api.iris.iris_investigate(param=value, page_size=limit)`, as the app sends them)."""
+    lines = ["import json, os", "", 'from domaintools import API   # python -m pip install --upgrade "domaintools_python_sdk>=1,<2"',
+             "", 'api = API(os.environ["DT_API_USERNAME"], os.environ["DT_API_KEY"])']
+    for search in searches:
+        param, value = next(iter(iris_search_params(search).items()))
+        lines.append(f"print(json.dumps(api.iris.iris_investigate({param}={value!r}, page_size={int(limit)}).data(), "
+                     "indent=2))")
+    return "\n".join(lines)
+
+
+def iris_curl(search, limit=None):
+    """The Iris Investigate search as a curl command, the key sent as a header (from $DT_API_KEY) as the DomainTools
+    Python SDK 1.x does; `limit`: the page_size the app sends."""
+    query = urlencode({**iris_search_params(search), **({"page_size": int(limit)} if limit else {})})
     return f'curl -s "{IRIS_API_URL}?{query}" -H "X-Api-Key: $DT_API_KEY"'
 
 

@@ -2,14 +2,15 @@
 CertsQL search: a Certificate Search query written in CertsQL (one predicate per line, AND on its own line between
 clauses) finds certificates; the domains and IPs they name become tables to pick the targets of an analysis run from.
 
-The field and operator rules follow the Certificates API (technology preview) user guide of November 13, 2026 (ja4x;
+The field and operator rules follow the DomainTools Certificates API documentation of December 14, 2026 (ja4x;
 part fields `.local_part` / `.domain` / `.host` / `.scheme`, which take only equals / does_not_equal; `within` for
 relative dates; `contains_ip` and `overlaps_range` on IP range fields, which no longer take equals / in;
 the `.arc` part of extension_oids and certificate_policy.policy_oid with begins_with / does_not_begin_with (the
 operator `arc_begins_with` is gone: HTTP 400 operator_not_supported); `matches_element` blocks on multi-value fields
 and on certificate_policy / signed_certificate_timestamp; at least one predicate that is not negated): an invalid
 field-and-operator combination, a wrong operand type or a query over the limits is answered with HTTP 400, so they
-are caught here first.
+are caught here first. Two queries the API accepts but that can never match are caught too: `contains` on a DNS name
+with a dot in it (it matches within one label) and a `*` meant as a wildcard (text operators match it literally).
 
 Errors, from Search and Events alike, are {"error": {"code": ..., "message": ...}} (api_error / describe_error): a bad
 request is 400 (never 422), a missing or invalid API key 403 (never 401).
@@ -22,6 +23,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
+from core import cert_commands
 from core.cert_inputs import derive_hostnames, derive_targets
 
 HEADER = "# CertsQL-1.0"
@@ -253,6 +255,14 @@ def examples(today=None):
         "Non-CA certificates with critical basic constraints": 'basic_constraints.is_ca equals false\nAND\n'
                                                                'basic_constraints.critical equals true\nAND\n'
                                                                'san_dns ends_with ".domaintools.com"',
+        "Server certificates that can sign other certificates (CA flag on a certificate with host names)":
+            'basic_constraints.is_ca equals true\nAND\nsan_dns exists true\nAND\n'
+            f'validity_not_after greater_than "{now}"\nAND\nvalidity_not_before greater_than "{ago_30}"',
+        "Self-signed cPanel servers with login-style names, last 30 days":
+            'is_self_signed equals true\nAND\nsan_dns begins_with "cpanel."\nAND\n'
+            'san_dns contains "login"\nsan_dns contains "verify"\nsan_dns contains "secure"\n'
+            'san_dns contains "signin"\nsan_dns contains "wallet"\nAND\n'
+            f'validity_not_before greater_than "{ago_30}"',
         "Brand names not issued to the brand": 'san_dns contains "domaintools"\nAND\n'
                                                'subject_organization does_not_equal "DomainTools, LLC"',
         "DV policy, no subject organization": 'certificate_policy.policy_oid equals "2.23.140.1.2.1"\nAND\n'
@@ -367,6 +377,14 @@ def _operand_problem(field, kind, operator, value, line):
             return f"`{line}`: {field} values are quoted strings."
     if operator in ("contains", "does_not_contain") and not CONTAINS_MIN <= len(str(value).strip()) <= CONTAINS_MAX:
         return f"`{line}`: `{operator}` takes {CONTAINS_MIN} to {CONTAINS_MAX} characters."
+    if kind == "dns" and operator in ("contains", "does_not_contain") and "." in str(value):
+        return (f"`{line}`: on a DNS name `{operator}` matches within one label, never across a dot, so this can't "
+                "match. Use `ends_with` (e.g. `\".example.com\"`), `begins_with`, or `contains` on one label.")
+    if operator in TEXT and "*" in str(value) and not (kind == "dns" and operator in AFFIX[:2]
+                                                       and str(value).startswith("*.") and str(value).count("*") == 1):
+        return (f"`{line}`: `*` is an ordinary character in CertsQL, not a wildcard. Drop it: `begins_with`, "
+                "`ends_with` and `contains` already match part of a value (a wildcard name is found with "
+                "`san_dns begins_with \"*.\"`).")
     allowed = ENUM_VALUES.get(field)
     if allowed and operator not in (*TEXT, *RANGE) and any(item.lower() not in allowed for item in values):
         wrong = next(item for item in values if item.lower() not in allowed)
@@ -574,6 +592,14 @@ CODE_HINTS = {
                          "OR'ed, which a block doesn't allow).",
     "invalid_sort_field": "The API can't sort on this field: choose another *Sort by*.",
     "invalid_cursor": "The continuation cursor no longer fits this query and sort: search again from the first page.",
+    "too_many_clauses": f"The query has more than {LIMITS['clauses']} clauses (`AND` blocks): merge clauses or split "
+                        "the search.",
+    "too_many_predicates": f"Too many predicate lines: at most {LIMITS['per_clause']} in one clause and "
+                           f"{LIMITS['predicates']:,} in the query. Put many values in one `in` list instead.",
+    "list_too_long": f"An `in` / `not_in` list has more than {LIMITS['array']:,} values: split it over several searches.",
+    "empty_clause": "A clause is empty: no `AND` first, last or twice in a row, and no empty `matches_element` block.",
+    "upstream_error": "The Certificates API is temporarily unavailable on its side; the query itself may be fine. Try "
+                      "again in a few minutes.",
     "invalid_request": "A request value is out of bounds (the page size is 1 to 500, and the query can't be empty).",
     "not_found": "The API has no such endpoint or record.",
     "method_not_allowed": "The endpoint doesn't take this HTTP method.",
@@ -600,6 +626,8 @@ def describe_error(status, body):
     lead = {400: "Bad request (HTTP 400)", 403: "The API key is missing or invalid (HTTP 403)",
             404: "Not found (HTTP 404)", 405: "Method not allowed (HTTP 405)", 429: "Rate limited (HTTP 429)"}.get(
         status, f"Server error (HTTP {status})" if 500 <= status < 600 else f"HTTP {status}")
+    if status == 503 and code == "503":   # the API platform's integer code: a rate limit or quota, not an outage
+        lead = "Service-level limit reached (HTTP 503)"
     detail = message + (f" ({code})" if code and code not in message else "") if message else (f"({code})" if code else "")
     return lead + (f": {detail}" if detail else "")
 
@@ -622,8 +650,12 @@ def error_hint(error, query=""):
     for code, hint in CODE_HINTS.items():
         if f"({code})" in text or f"code: {code}" in text:
             return hint
+    if "HTTP 503" in text and re.search(r"\(503\)|\b(per minute|per month|quota|limit)\b", text, re.IGNORECASE):
+        return ("You reached a limit of your DomainTools service level (the message names it). A per-minute rate limit "
+                "clears in a minute: space out the searches. For the monthly quota, contact your DomainTools "
+                "representative. Requests refused this way don't count against the quota.")
     if re.search(r"\b50[234]\b", text) or "timed out" in text.lower() or "Connection error" in text:
-        return ("The Certificates API (technology preview) is not answering right now; the query itself may be fine, "
+        return ("The Certificates API is not answering right now; the query itself may be fine, "
                 "and how many certificates you fetch does not change it (each request asks for at most 500). Try "
                 "again in a few minutes: a search that timed out often answers quickly the next time. Successful "
                 "searches are cached, so a retry costs nothing for them.")
@@ -828,6 +860,7 @@ def payload(query, limit, sort=None, fields=()):
             "limit": int(limit)}
 
 
+PYTHON_REQUESTS = "Python (no SDK)"   # the same request with requests, for a machine without the SDK
 CURL_FORMATS = ("JSON", "Text")   # how the curl command carries the query: escaped into the JSON body, or as its lines
 
 
@@ -849,13 +882,21 @@ def _curl_text(query, limit, sort, fields=()):
 
 
 def commands(query, limit, sort=None, curl_format="JSON", fields=()):
-    """The same search as a curl command and a Python script; the key comes from $DT_CERT_API_KEY, else $DT_API_KEY
-    (no values). `curl_format` (CURL_FORMATS): the query escaped into the JSON body, or written as text for jq.
-    `fields`: the fields picked under *Fields*, sent as `select` exactly as picked."""
-    body = json.dumps(payload(query, limit, sort, fields), indent=2)
+    """
+    The same search outside the app (no credential values): the DomainTools Python SDK's command line and a script
+    with its Certificates client (`api.certs.certificates_search`), then curl (the fallback: no SDK needed) and a
+    Python script without the SDK. The key comes from $DT_CERT_API_KEY, else $DT_API_KEY. `curl_format`
+    (CURL_FORMATS): the query escaped into the JSON body, or written as text for jq. `fields`: the fields picked under
+    *Fields*, sent as `select` exactly as picked.
+    """
+    request = payload(query, limit, sort, fields)
+    body = json.dumps(request, indent=2)
+    built = cert_commands.search(request)
     return {
-        "curl": (_curl_text if curl_format == "Text" else _curl_json)(query, limit, sort, fields),
-        "Python script": "import json, os, requests\n\n"
+        cert_commands.SDK_CLI: built[cert_commands.SDK_CLI],
+        cert_commands.SDK_PYTHON: built[cert_commands.SDK_PYTHON],
+        cert_commands.CURL: (_curl_text if curl_format == "Text" else _curl_json)(query, limit, sort, fields),
+        PYTHON_REQUESTS: "import json, os, requests\n\n"
                              f"body = {body}\n"
                              f"response = requests.post({json.dumps(ENDPOINT)}, json=body, timeout=60,\n"
                              "    headers={\"X-Api-Key\": os.environ.get(\"DT_CERT_API_KEY\") or os.environ[\"DT_API_KEY\"]})\n"

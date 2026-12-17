@@ -21,6 +21,7 @@ from core.run_views import (
 )
 from core.use_cases import PROFILES_SETTING
 from views import navigation
+from views.common import selected_rows, selection_key
 from views.history_view import (
     _list_labels,
     _offline_by_run,
@@ -187,7 +188,7 @@ def _render_view(view, runs, labels, timezone, use_cases, offline, selected, eve
         frame = _all_runs_frame(runs, timezone, use_cases, offline, compact=not every_run)
         picked = st.dataframe(
             frame, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-            key=f"recent_runs_table::{'all' if every_run else 'lists'}",
+            key=selection_key(f"recent_runs_table::{'all' if every_run else 'lists'}", ids),   # rows follow filters
             column_config={"Targets": st.column_config.TextColumn(width="medium"),
                            "Offline copy": st.column_config.CheckboxColumn(
                                width="small", help="An offline copy was saved from this run"),
@@ -204,7 +205,7 @@ def _render_view(view, runs, labels, timezone, use_cases, offline, selected, eve
                                width="small", help="Indicators also seen in other target lists, on other domains"),
                            "Runs of list": st.column_config.NumberColumn(
                                width="small", help="Saved runs of this target list")})
-        rows = picked.selection.rows if picked and picked.selection else []
+        rows = [r for r in selected_rows(picked, frame) if r < len(ids)]
         if rows and ids[rows[0]] != selected:
             select_run(ids[rows[0]])
             st.rerun()

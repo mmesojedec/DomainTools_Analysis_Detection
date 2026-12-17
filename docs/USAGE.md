@@ -72,7 +72,8 @@ is in [Pages](USER_GUIDE.md#pages).
   profiles](#use-cases-and-profiles).
 - **IrisQL** (next to Start in the menu) finds the targets for you: an IrisQL query lists the matching domains from
   Iris Investigate, and the ones you tick (and their IPs) are analyzed with the use case you pick. The query is on
-  the left, the same search as curl and Python on the right, and the results full width below. See [IrisQL](#irisql).
+  the left, the same search as a DomainTools Python SDK command, a Python script with the SDK and curl on the right,
+  and the results full width below. See [IrisQL](#irisql).
 - **CertsQL** (after IrisQL) does the same from certificates: a CertsQL query lists the matching certificates, and
   the domains and IPs they name that you tick are analyzed, together with the matching certificates that name them.
   See [CertsQL](#certsql).
@@ -389,10 +390,19 @@ the loaded run only; *Settings* keeps the defaults of the next run.
 | **Detection** | The most used [detection thresholds](#4-detection-thresholds): *Min Risk Score*, *High-Risk Score Cutoff*, *Newly Registered Domain Age*, *Rapid IP Rotation Event Count*, *DGA Entropy Score*; **Reset to defaults**, and **Every threshold** opens *Settings → Detection thresholds* |
 | **BGP focus** (VPNDB page) | Shown when the BGP page's *Open VPNDB filtered to these* set it: the networks and exit IPs every VPNDB tab is narrowed to, with **Clear BGP focus** |
 
-Once something is narrowed, a **Filters applied** line under the toolbar names each filter in force (e.g. *Window:
-Last 90 days · Domains: 1 of 5: example.com · Network: AS13335 · Filtered from BGP: 2 network(s)*) with **Reset
-filters**: every domain, network, hostname, record type, severity and confidence, the default thresholds and the BGP
-focus (the analysis window stays).
+Once something is narrowed, a **Filters applied** line under the toolbar shows each filter in force as a chip (e.g.
+*× Window: Last 90 days*, *× Domains: 1 of 5: example.com*, *× Network: AS13335*, *× Filtered from BGP: 2
+network(s)*). **Click a chip to remove that filter only.** **Reset filters** removes them all: every domain, network,
+hostname, record type, severity and confidence, the default thresholds, the BGP focus and the Alerts page's own
+filters (the analysis window stays; its chip sets it back to the default). On the **Alerts** page the line also lists
+that page's filters (*Alert status*, *Threat type*, *Alert search*, *First detected only*, *Heatmap cells* selected
+on the heatmap), including a threat type set by a link from Summary, BGP or VPNDB; on the **Certificates** page it
+lists a *Certificate focus* set from an indicator's details. So a filter never stays in force unseen, and Reset
+filters clears these too.
+
+Each popover has a clear button when it narrows anything (*Show every domain*, *Every hostname*, *Every record type*,
+*Every network*, *Every alert*). Opening a popover, or a list inside it, changes nothing until you pick a value, and a
+removed filter stays removed when you move between pages.
 
 Each control's label says what it holds, e.g. *Domains · 2 of 5*, *Alerts · filtered* or *Detection · 1 changed*.
 
@@ -623,6 +633,11 @@ The **Threat profile** page (*Overview*, after Summary) answers *what do we know
 the loaded run only (no lookup). Type the value in **Profile of**, or in the search box at the right end of the status
 line of every data page (next to *Targets* and *Data sources*); Enter opens the page on it.
 
+- **Switching**: **Switch to** (next to *Profile of*) lists every value of the run: type part of one and pick it, and
+  its profile opens at once, with no need to clear the box first. The profiles opened before are *Recent* chips, one
+  click away. **Clear** empties the box and lists the run's values to start from. Loading another run or dataset
+  starts the page afresh (no profile, no recent values); a *Threat profile* button on another page opens its value.
+
 - **What you can type**: a domain or hostname, an IP, a prefix (`45.150.167.0/24`: a prefix the run has, else the
   run's IPs inside it), a network (`AS201106` or `201106`), a certificate SHA-1 / SHA-256, a JA4X, a public key hash,
   a name server or mail server, a tracker code (`GA4: G-…`), a registrar or a registration email domain. Case does not
@@ -697,7 +712,8 @@ the upstreams in front of its origin.
 whose current IPs are the address, or in the range), *Search in DNSDB* (the [DNSDB](#dnsdb) page with the address or
 range: the names that resolved into it), *Certificates in CertsQL* (certificates naming it), **Analyze N
 domain(s)** (the domains seen on it that are not in the run yet, the riskiest Iris domains first, as a new run linked to
-this one) and *Copy* (the address, and the BGPDB and DNSDB lookups as curl commands).
+this one) and *Copy* (the address, the BGPDB and DNSDB lookups as curl commands, and for an address its Certificate
+Events lookup as a `domaintools certificates_events` command and the same request as curl).
 
 **One address** has these cards:
 
@@ -1048,7 +1064,8 @@ Select rows to pivot:
   domains** copies them. These searches use API quota,
   also when an offline dataset is loaded, and need the DomainTools API credentials.
 - *Iris searches for the selected values* shows the search parameters (`email=actor@example.com`) and the same
-  searches as `curl` calls to the Iris Investigate API.
+  searches as a Python script with the DomainTools Python SDK (`api.iris.iris_investigate(email=..., page_size=...)`)
+  and as `curl` calls to the Iris Investigate API.
 
 #### Lookup queries
 
@@ -1062,19 +1079,25 @@ cache (no request).
 
 | Tool | Query | Command |
 | --- | --- | --- |
-| IrisQL | The IrisQL query the run's targets were picked from (only for a run started from the IrisQL page); Requests counts one per page of results | `domaintools iris_investigate --irisql …` and the `curl` request with the query as the body |
-| CertsQL | The CertsQL query the run's targets were picked from (only for a run started from the CertsQL page); Requests counts one per page | The Certificate Search `curl` request (`$DT_CERT_API_KEY`, else `$DT_API_KEY`) |
+| IrisQL | The IrisQL query the run's targets were picked from (only for a run started from the IrisQL page); Requests counts one per page of results | `domaintools iris_investigate --irisql …` and the `curl` request with the query as the `text/plain` body; *Commands as* also gives the Python SDK script |
+| CertsQL | The CertsQL query the run's targets were picked from (only for a run started from the CertsQL page); Requests counts one per page | `domaintools certificates_search -q …` and the same Certificate Search request as `curl` (`$DT_CERT_API_KEY`, else `$DT_API_KEY`); *Commands as* also gives the Python SDK script (`api.certs.certificates_search`) |
 | DNSDB Scout (DNSDB search) | The DNSDB page search the run's targets were picked from (only for a run started there), with its type | Its `curl` request and, as a comment, its `dnsdbq` / `dnsdbflex` command |
-| Iris Investigate | Domain list to paste into the search box | `domaintools iris_investigate --domains …` |
-| DomainTools API | Domain (Domain History; Risk Evidence in offline datasets saved before the risk scores came from Iris Investigate) | `domaintools domain_history --query …` / `domaintools risk_evidence --domain …` |
-| DomainTools Certificates | CertsQL for certificate search; JSON body for Certificate Events (hostname, IP, SHA-256, CT log) with the run's `start_time` | `curl` using `$DT_CERT_API_KEY` |
+| Iris Investigate | Domain list to paste into the search box | `domaintools iris_investigate --domains …` and the same request as `curl`; *Commands as* also gives the Python SDK script |
+| DomainTools API | Domain (Domain History; Risk Evidence in offline datasets saved before the risk scores came from Iris Investigate) | `domaintools domain_history --query …` / `domaintools risk_evidence --domain …` and the same requests as `curl`; *Commands as* also gives the Python SDK script |
+| DomainTools Certificates | CertsQL for certificate search; JSON body for Certificate Events (hostname, IP, SHA-256, CT log), the request as the app sent it (`start_time`, `limit`) | `domaintools certificates_search` / `domaintools certificates_events …` and the same request as `curl` (`$DT_CERT_API_KEY`, else `$DT_API_KEY`); *Commands as* also gives the Python SDK script (`api.certs`) |
 | DNSDB Scout | Names and record type, e.g. `*.example.com`, type ANY (plus `example.com` when that lookup hit its limit); TXT / CAA / CNAME lookups with their type; CNAME chase steps as the exact name with type CNAME, A or AAAA; IPs as Rdata IP | `curl` to the DNSDB v2 API (one request per name) using `$DNSDB_API_KEY` |
 | VPNDB | Endpoint (`POST /bulk`, `GET /ip/{ip}`, `GET /ip/{ip}/history`, `GET /prefix/{cidr}`, `GET /prefix/{cidr}/addresses`, `GET /asn/{asn}`, `GET /tor`) and the path, or for a bulk request the IPs it sent, one per line | `curl` to the VPNDB API using `$VPNDB_API_KEY` |
 | BGPDB | The `bgpdbq` command, e.g. `bgpdbq ip 1.1.1.0/24` (one lookup per /24 or IPv6 /48 of the hosting IPs), `bgpdbq route 1.1.1.0/24 --limit=100` (the curl adds `?hops=2`, which the app sends), `bgpdbq asn AS13335`, `bgpdbq prefix 1.1.1.0/24 --limit=200` (the limit the run used) | The same request as `curl` to the BGPDB host, or as `bgpdbq … \| jq .` with *Commands as: bgpdbq* (one form per lookup, so a copied list runs each lookup once; curl by default, since it needs no tool and shows every parameter the app sent) (an API key from `$BGPDB_API_KEY`, HTTP auth from `$BGPDB_USER` / `$BGPDB_PASS`, when set up); DomainTools network or VPN needed |
 
-The `domaintools` commands use the CLI that comes with the DomainTools Python SDK (`domaintools_api` in
-`requirements.txt`). They pass `$DT_API_USERNAME` / `$DT_API_KEY`; when those are not set, the CLI reads `~/.dtapi`. The
-DNSDB curl commands are the requests the app sends, including the result limit used in the run.
+The `domaintools` commands use the command line of the DomainTools Python SDK 1.x (`domaintools_python_sdk` in
+`requirements.txt`). They pass `$DT_API_USERNAME` / `$DT_API_KEY` (the Certificates commands the key from
+`$DT_CERT_API_KEY`, else `$DT_API_KEY`); when those are not set, the CLI reads `~/.dtapi`. For the DomainTools
+tools (IrisQL, CertsQL, Iris Investigate, DomainTools API, DomainTools Certificates) the *Commands* block has
+**Commands as**: *Python SDK CLI* (the `domaintools` command), *Python SDK* (a Python script with the SDK, one per
+lookup) or *curl* (the same request without the SDK). Each is the request the app sent, so the Certificates
+commands carry the run's `start_time` and `limit`; the downloaded CSV and the report's *All lookups* keep the SDK
+command line followed by the curl request. The DNSDB curl commands are the requests the app sends, including the
+result limit used in the run.
 
 **Lookups by tool** shows one tool at a time: pick Iris Investigate, DomainTools API, DomainTools Certificates,
 DNSDB Scout, VPNDB or BGPDB (each shows its number of requests). Each lookup is one table row with its search type, target,
@@ -1694,10 +1717,11 @@ click outside the box (Search included) or press Ctrl+Enter (⌘+Enter on a Mac)
    a warning is not sent. The same search within the cache lifetime costs no query. **Clear** empties the query and
    removes the last search's results from the page; otherwise both stay when you go to other pages and come back.
    The page is split in two: the query and its options on the left, and on the right *The same search outside the
-   app*, which follows the query as you type (no request). Its tabs give the search as a curl command, a DomainTools
-   Python SDK command (the `domaintools` command line) and a Python script, without credential values (taken from
-   `$DT_API_USERNAME` / `$DT_API_KEY`). The curl answer is piped to `jq .` and the Python prints it indented; without
-   `jq`, drop ` | jq .` from the curl line. Each block has a **Copy** button.
+   app*, which follows the query as you type (no request). Its tabs give the search as a *Python SDK CLI* command
+   (`domaintools iris_investigate --irisql …`), a *Python SDK* script (`api.iris.iris_investigate(irisql=...)`) and
+   *curl* (the same request without the SDK, the query as a `text/plain` body), without credential values (taken
+   from `$DT_API_USERNAME` / `$DT_API_KEY`). The curl answer is piped to `jq .` and the Python prints it indented;
+   without `jq`, drop ` | jq .` from the curl line. Each block has a **Copy** button.
 
 **Step 2: pick and analyze**
 
@@ -1741,7 +1765,7 @@ Watches are saved in `dt_settings.json`.
 ## CertsQL
 
 **CertsQL** works like [IrisQL](#irisql) but starts from certificates. It runs a CertsQL query through the
-DomainTools Certificate Search API (technology preview), lists the matching certificates and the domains, IPs and
+DomainTools Certificate Search API, lists the matching certificates and the domains, IPs and
 hostnames they name, and analyzes the ones you pick with a use case. It uses the certificate key
 (`DT_CERT_API_KEY` / `[cert_api]`), and falls back to the DomainTools API key. Open it with **CertsQL** in the top
 menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
@@ -1794,6 +1818,17 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    | Enum fields take only their listed values (any case): `public_key_algorithm`, `public_key_curve`, `signature_algorithm`, `validation_level`, `key_usage`, `extended_key_usage`. After `equals` the editor offers the values | `signature_algorithm equals "sha256WithRSA"` (did you mean `"sha256_with_rsa"`?) |
    | Limits: 32 clauses, 256 lines in a clause, 1,024 lines, 1,000 values in an `in` array, 64 KB | |
 
+   Two more are caught although the API accepts them, because they can never match (DomainTools Certificates API
+   documentation, 2026-12-14):
+
+   | Rule | Example of what is caught |
+   | --- | --- |
+   | On a DNS name (`san_dns`, the name-constraint DNS names), `contains` matches within one label, never across a dot | `san_dns contains "paypal.co"`: use `ends_with ".paypal.com"` or `contains "paypal"` |
+   | `*` is an ordinary character, not a wildcard; only `san_dns begins_with "*."` (and `equals "*.example.com"`) means something | `san_dns contains "*login*"` |
+
+   A rate limit or the monthly quota is answered with HTTP 503 and the integer code 503; the page says which limit
+   was reached. HTTP 503 with `upstream_error` means the API is briefly unavailable.
+
    A `matches_element` block: one policy entry must have both the DV OID and a CPS on Let's Encrypt's host.
 
    ```text
@@ -1841,8 +1876,10 @@ menu (after IrisQL), or **Find targets with CertsQL** on the Start page.
    with a warning is not sent, and **Clear** empties the query and the last results. The
    total is exact up to 10,000; *10,000+* means at least that many match. As on the IrisQL page, the query is on the
    left and *The same search outside the app* on the right, with *Last search* under it after a search. It gives
-   the request as a curl command and a Python script, without the key value (taken from `$DT_CERT_API_KEY`, else `$DT_API_KEY`).
-   As on the IrisQL page, the curl answer is piped to `jq .` and the Python prints it indented.
+   the request as a *Python SDK CLI* command (`domaintools certificates_search -q …`), a *Python SDK* script
+   (`api.certs.certificates_search(...)`), *curl* and *Python (no SDK)* (the request with `requests`), without the
+   key value (taken from `$DT_CERT_API_KEY`, else `$DT_API_KEY`). As on the IrisQL page, the curl answer is piped to
+   `jq .` and the Python prints it indented.
    **Query in the curl command** picks how the curl command carries the query; both send the same request:
 
    | Option | The query in the command | Needs |

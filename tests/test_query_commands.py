@@ -1,4 +1,5 @@
-"""The copyable curl / CLI / Python on the IrisQL and CertsQL pages: valid shell and Python, answer piped to jq."""
+"""The copyable Python SDK CLI / Python SDK / curl / Python on the IrisQL and CertsQL pages: valid shell and Python,
+answer piped to jq."""
 import ast
 import json
 import shutil
@@ -17,7 +18,7 @@ ALL = [*certsql.commands(CERTS, 500, certsql.sort_term("validity_not_before", "d
 
 @pytest.mark.parametrize("label,code", ALL)
 def test_every_command_is_valid_shell_or_python(label, code):
-    if label == "Python script":
+    if label.startswith("Python") and "CLI" not in label:
         ast.parse(code)
         assert "print(json.dumps(" in code and "USERNAME, KEY" not in code   # readable output, keys from env
     elif shutil.which("bash"):
@@ -35,7 +36,7 @@ def test_curl_pipes_the_answer_to_jq_and_still_sends_the_body():
 
 
 def test_python_body_is_the_query_sent():
-    code = certsql.commands(CERTS, 500)["Python script"]
+    code = certsql.commands(CERTS, 500)["Python (no SDK)"]
     names = {}
     exec(code.split("response =")[0], names)   # stop before the request
     assert names["body"] == certsql.payload(CERTS, 500)

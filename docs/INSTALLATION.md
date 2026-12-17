@@ -15,7 +15,10 @@ ATT&CK mapping), see the [User Guide](USER_GUIDE.md).
 ## Requirements
 
 - **Python 3.11 or newer.** The credentials file is read with the standard library `tomllib`. Tested with
-  Python 3.14, Streamlit 1.66, pandas 3.0, Plotly 7.1 and `domaintools_api` 2.10.
+  Python 3.14, Streamlit 1.66, pandas 3.0, Plotly 7.1 and `domaintools_python_sdk` 1.0.
+- **DomainTools Python SDK 1.x** (`domaintools_python_sdk` in `requirements.txt`), for Iris Investigate and IrisQL,
+  Domain History and the Certificates API (`api.certs`). It replaces the Legacy SDK, `domaintools_api` 2.x: see
+  [Moving from the Legacy SDK](#moving-from-the-legacy-sdk).
 - **Streamlit 1.66 or newer** (`requirements.txt`): the Export & report page builds its files only when you click
   Download, and the IrisQL / CertsQL query editor is a Streamlit custom component (`st.components.v2`). The
   editor's CodeMirror 5 library ships with the app in `views/assets/codemirror` (MIT license there): nothing extra
@@ -31,6 +34,45 @@ python3 -m venv ~/.venv/dt_analytics_detection
 source ~/.venv/dt_analytics_detection/bin/activate
 pip install -r requirements.txt
 ```
+
+### Moving from the Legacy SDK
+
+The app uses the DomainTools Python SDK 1.x, the package `domaintools_python_sdk`
+([Python SDK docs](https://docs.domaintools.com/python-sdk/),
+[migration guide](https://docs.domaintools.com/python-sdk/migration/)). It replaces `domaintools_api` 2.x. Both
+packages install the `domaintools` Python module and the `domaintools` command, so they can't share an environment:
+in an existing environment, remove the Legacy SDK first, then install the requirements again.
+
+```bash
+python -m pip uninstall -y domaintools_api
+```
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+If you installed the Python SDK before you removed the Legacy SDK, reinstall it:
+
+```bash
+python -m pip install --force-reinstall --no-deps "domaintools_python_sdk>=1,<2"
+```
+
+`python -c "import domaintools; print(domaintools.__version__)"` then reports 1.0.0 instead of 2.10.0. What the SDK
+does in the app:
+
+- **Certificates API** (Certificate Search and Certificate Events): through the SDK's Certificates client,
+  `api.certs.certificates_search()` and `api.certs.certificates_events()`. The Legacy SDK has no Certificates client.
+- **IrisQL**: through `api.iris.iris_investigate(irisql=...)`, which sends the query as `text/plain`, as the IrisQL
+  documentation asks.
+- **Iris Investigate** (domain lists and pivots), **Domain History** and **Account Information**: through the SDK as
+  before; the SDK now sends the API key in the `X-Api-Key` header. Name server and mail server pivots use
+  `nameserver_host` / `mailserver_host` (the Legacy `nameserver` parameter is gone).
+- **Fallback**: without the SDK 1.x (not installed, or only the Legacy SDK), Certificates API and IrisQL requests go
+  directly over HTTPS, the same request as the curl commands the app shows; `DT_API_TRANSPORT=http` asks for that
+  with the SDK installed. Settings → API credentials says which way they go. Iris Investigate, Domain History and
+  Account Information need the SDK.
+- Every request names the app: `app_name=dt_analytics_detection` (and the SDK's `app_version`) as query parameters
+  through the SDK, `User-Agent: dt_analytics_detection` on the direct requests.
 
 ## Credentials
 
@@ -103,6 +145,7 @@ Credentials can come from three sources. Each credential is taken from the **fir
 | `BGPDB_HOST` | BGPDB host (FQDN or URL), e.g. `bgpdb-dt.dev.fsi.io` |
 | `BGPDB_API_KEY` | BGPDB API key, only if the host needs one |
 | `DT_CREDENTIALS_FILE` | Another path for `credentials.toml` |
+| `DT_API_TRANSPORT` | `http` sends Certificates API and IrisQL requests directly over HTTPS (the curl request) even with the Python SDK installed; unset, they go through the SDK |
 
 - `DOMAINTOOLS_USERNAME` / `DOMAINTOOLS_API_KEY` are the names used in the
   [DomainTools Python SDK docs](https://docs.domaintools.com/python-sdk/). The SDK itself reads no environment

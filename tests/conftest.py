@@ -46,3 +46,10 @@ def no_real_ripestat(monkeypatch):
     monkeypatch.setattr(ripestat_stage, "_settings", lambda: {"bgp_source": "bgpdb", "ripestat_registration": False})
     monkeypatch.setattr(ripestat, "_query", lambda call, resource, **extra: FetchResult(
         ripestat.SOURCE, ripestat.target_of(call, resource, **extra), error="RIPEstat is not called in tests"))
+
+
+@pytest.fixture(autouse=True)
+def direct_api_requests(monkeypatch):
+    """Certificates API and IrisQL calls take the direct HTTPS request (the curl fallback) in tests, whichever SDK is
+    installed: the tests mock that request. tests/test_cert_sdk.py checks the DomainTools Python SDK path."""
+    monkeypatch.setenv("DT_API_TRANSPORT", "http")

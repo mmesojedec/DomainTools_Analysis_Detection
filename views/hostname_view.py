@@ -61,7 +61,9 @@ def _render_inventory_table(ds, inventory, flags):
     wanted = c_flags.multiselect("Show hostnames flagged", list(FLAG_HELP), placeholder="Any (no flag filter)",
                                  key="inventory_flags")
     search = c_search.text_input("Hostname contains", key="inventory_search").strip().lower()
-    only_focus = c_focus.toggle("Focus only", value=False, key="inventory_focus_only", disabled=not ds.host_focus,
+    if not ds.host_focus:   # no focus (removed in the toolbar): the toggle is off, never a hidden empty filter
+        st.session_state["inventory_focus_only"] = False
+    only_focus = c_focus.toggle("Focus only", key="inventory_focus_only", disabled=not ds.host_focus,
                                 help="Only hostnames in the current hostname focus")
     shown = inventory
     if wanted:

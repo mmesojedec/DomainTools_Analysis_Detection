@@ -1,10 +1,16 @@
-"""DomainTools v1 Certificate Search API, Hostname/IP/SHA256/CTL Events, and X.509 normalization."""
+"""
+DomainTools v1 Certificate Search API, Hostname/IP/SHA256/CTL Events, and X.509 normalization. Requests go through
+the DomainTools Python SDK's Certificates client (`api.certs`, domaintools_python_sdk 1.x) when it is installed, else
+as the direct HTTPS request (the curl fallback); see core.cert_sdk.
+"""
 import ipaddress
 import json
+import time
 
 import pandas as pd
 
 from config import (
+    APP_NAME,
     CERT_CTL_LIMIT,
     CERT_EVENTS_LOOKBACK_DAYS,
     CERT_EVENTS_MAX_RECORDS,
@@ -12,12 +18,13 @@ from config import (
     CERTSQL_DEFAULT_RESULTS,
     CERTSQL_PAGE_SIZE,
 )
+from core import cert_sdk
 from core.cert_inputs import domain_search_query
-from core.certsql import describe_error
+from core.certsql import api_error, describe_error
 from core.helpers import classify_targets, hostname_matches
 from integrations.cache import cached_fetch
 from integrations.credentials import CERT_API_MISSING, load_cert_api_key
-from integrations.http import FetchResult, describe_exception, get_session
+from integrations.http import FetchResult, count_query, describe_exception, get_session
 
 CERT_API_BASE_URL = "https://api.domaintools.com/v1/certificates"
 PAGE_SIZE = 500            # Certificate Search: certificates per request (API maximum)
@@ -29,26 +36,59 @@ def _headers(api_key):
     return {"x-api-key": api_key, "accept": "application/json", "Content-Type": "application/json"}
 
 
-def _post(endpoint_path, payload, api_key):
-    """POSTs to a certificate endpoint. Returns (json or None, error or None); 404 means 'no data'."""
+SDK_RETRY_STATUSES = (429, 500, 502, 503, 504)   # as the shared session retries the direct request
+SDK_ATTEMPTS = 3
+
+
+def _limit_reached(status, body):
+    """HTTP 503 with the integer code 503: a per-minute rate limit or the monthly quota, not an outage (no retry)."""
+    return status == 503 and api_error(body)[0] == "503"
+
+
+def _sdk_post(endpoint_path, payload, api_key, sleep=time.sleep):
+    """(status, body) through the DomainTools Python SDK (core.cert_sdk), retried like the shared session's requests:
+    after 1 s and 2 s on 429 / 5xx, never on a service-level limit. Each request sent counts as one API query."""
+    for attempt in range(SDK_ATTEMPTS):
+        count_query()
+        status, body = cert_sdk.call(endpoint_path, payload, api_key, APP_NAME, REQUEST_TIMEOUT)
+        if status not in SDK_RETRY_STATUSES or _limit_reached(status, body) or attempt == SDK_ATTEMPTS - 1:
+            return status, body
+        sleep(2 ** attempt)
+    return status, body   # pragma: no cover - the loop always returns
+
+
+def _http_post(endpoint_path, payload, api_key):
+    """(status, body) of the direct HTTPS request (the curl fallback); the shared session retries 429 / 5xx."""
+    resp = get_session().post(
+        f"{CERT_API_BASE_URL}/{endpoint_path}", headers=_headers(api_key), json=payload, timeout=REQUEST_TIMEOUT
+    )
     try:
-        resp = get_session().post(
-            f"{CERT_API_BASE_URL}/{endpoint_path}", headers=_headers(api_key), json=payload, timeout=REQUEST_TIMEOUT
-        )
+        return resp.status_code, resp.json()
+    except ValueError:
+        return resp.status_code, None
+
+
+def _post(endpoint_path, payload, api_key):
+    """
+    POSTs to a certificate endpoint: through the DomainTools Python SDK (`api.certs`) when it is installed, else the
+    direct HTTPS request (core.cert_sdk.transport). Returns (json or None, error or None); 404 means 'no data'.
+    """
+    try:
+        if cert_sdk.transport() == cert_sdk.SDK:
+            status, body = _sdk_post(endpoint_path, payload, api_key)
+        else:
+            status, body = _http_post(endpoint_path, payload, api_key)
+    except cert_sdk.NotSent as exc:
+        return None, f"Not sent: {exc}"
     except Exception as exc:  # network errors, timeouts
         return None, describe_exception(exc)
-    if resp.status_code == 404:
+    if status == 404:
         return {}, None
-    if not resp.ok:
-        try:
-            body = resp.json()
-        except ValueError:
-            body = None
-        return None, describe_error(resp.status_code, body)
-    try:
-        return resp.json(), None
-    except ValueError:
+    if not 200 <= status < 300:
+        return None, describe_error(status, body)
+    if body is None:
         return None, "Invalid JSON response"
+    return body, None
 
 
 def build_search_queries(target_inputs):

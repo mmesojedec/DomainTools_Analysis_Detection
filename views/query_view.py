@@ -2,22 +2,28 @@
 BGPDB tools."""
 import streamlit as st
 
-from core.lookup_queries import TOOLS, bgpdbq_command, build_lookup_queries, one_line, request_counts, tool_bundle
+from core.cert_commands import ORDER as SDK_FORMS
+from core.lookup_queries import FORMS_COLUMN, TOOLS, bgpdbq_command, build_lookup_queries, one_line, request_counts, tool_bundle
 from views import ui
 from views.common import selected_rows, selection_key
 
 TOOL_HELP = {
     "IrisQL": "The IrisQL search this run's targets were picked from (IrisQL page): the query to paste into Iris "
-              "Investigate's IrisQL search, the `domaintools` CLI line and the curl request (key from $DT_API_KEY). "
+              "Investigate's IrisQL search, and the same request with the DomainTools Python SDK (its `domaintools` "
+              "command or a script with `api.iris.iris_investigate(irisql=...)`) or curl (key from $DT_API_KEY). "
               "Requests: one per page of results",
-    "CertsQL": "The CertsQL search this run's targets were picked from (CertsQL page): the query and the Certificate "
-               "Search curl request (key from $DT_CERT_API_KEY, else $DT_API_KEY). Requests: one per page of results",
-    "Iris Investigate": "Paste the domain list into the Iris Investigate search box; the command uses the `domaintools` "
-                        "CLI installed with the DomainTools Python SDK",
-    "DomainTools API": "Domain History and Risk Evidence through the `domaintools` CLI installed with the DomainTools "
-                       "Python SDK (credentials from $DT_API_USERNAME / $DT_API_KEY, else ~/.dtapi)",
-    "DomainTools Certificates": "CertsQL queries for certificate search, and JSON bodies for the Certificate Events endpoints; "
-                                "the curl commands read the key from $DT_CERT_API_KEY",
+    "CertsQL": "The CertsQL search this run's targets were picked from (CertsQL page): the query, and the Certificate "
+               "Search request with the DomainTools Python SDK (`domaintools certificates_search` or "
+               "`api.certs.certificates_search`) or curl (key from $DT_CERT_API_KEY, else $DT_API_KEY). Requests: one "
+               "per page of results",
+    "Iris Investigate": "Paste the domain list into the Iris Investigate search box; or run it with the DomainTools "
+                        "Python SDK (`domaintools iris_investigate`, `api.iris.iris_investigate`) or curl",
+    "DomainTools API": "Domain History and Risk Evidence with the DomainTools Python SDK (its `domaintools` command or "
+                       "a script; credentials from $DT_API_USERNAME / $DT_API_KEY, else ~/.dtapi) or curl",
+    "DomainTools Certificates": "CertsQL queries for certificate search, and JSON bodies for the Certificate Events "
+                                "endpoints, each as the request the app sent: with the DomainTools Python SDK "
+                                "(`domaintools certificates_search` / `certificates_events`, or `api.certs` in a "
+                                "script) or curl (key from $DT_CERT_API_KEY, else $DT_API_KEY)",
     "DNSDB Scout": "Names to search in DNSDB Scout with the record type shown: `*.domain` covers the domain and its "
                    "subdomains, and the domain itself is listed too when that lookup hit its limit; the curl commands "
                    "are the DNSDB API requests the app sent, with the key from $DNSDB_API_KEY",
@@ -32,6 +38,7 @@ TOOL_HELP = {
                 "overview and neighbours ...) as the request URL and the same request as curl. RIPEstat is public: no "
                 "key; the requests name this app in `sourceapp`, as RIPE NCC asks",
 }
+SDK_TOOLS = ("IrisQL", "CertsQL", "Iris Investigate", "DomainTools API", "DomainTools Certificates")
 LANGUAGE = {"DomainTools Certificates": "sql", "IrisQL": "text", "CertsQL": "text"}
 TABLE_COLUMNS = ["Search", "Target", "Query", "Requests", "Cached", "Cached At", "Status", "Records"]
 COLUMN_HELP = {
@@ -103,15 +110,22 @@ def _render_query_tables(queries, tools):
     with st.expander(f"Queries to copy: {scope}", expanded=bool(rows)):
         st.code(tool_bundle(picked, tool), language=LANGUAGE.get(tool))
     with st.expander(f"Commands: {scope}", expanded=bool(rows)):
-        commands = picked["Command"]
-        if tool == "BGPDB":   # one form per lookup: curl (no tool needed) or the bgpdbq tool
+        commands, form = picked["Command"], None
+        if tool in SDK_TOOLS and FORMS_COLUMN in picked and picked[FORMS_COLUMN].notna().all():   # the Python SDK (CLI, script) or curl
+            form = st.segmented_control("Commands as", SDK_FORMS, default=SDK_FORMS[0], key=f"queries_sdk_form::{tool}",
+                                        help="The same requests, once each: the DomainTools Python SDK's `domaintools` "
+                                             "command, a Python script with the SDK, or curl (no SDK needed). "
+                                             "Credentials come from the environment, never shown.") or SDK_FORMS[0]
+            commands = picked[FORMS_COLUMN].map(lambda forms: forms[form])
+        elif tool == "BGPDB":   # one form per lookup: curl (no tool needed) or the bgpdbq tool
             form = st.segmented_control("Commands as", ["curl", "bgpdbq"], default="curl", key="queries_bgpdb_form",
                                         help="The same lookups, once each: as curl commands (no tool to install; "
                                              "they show every parameter the app sent, such as ?hops=2 on route "
                                              "lookups) or as bgpdbq tool commands.") or "curl"
             if form == "bgpdbq":
                 commands = picked["Query"].map(bgpdbq_command)
-        st.code("\n".join(dict.fromkeys(commands)), language="bash")
+        python = form == SDK_FORMS[1]
+        st.code(("\n\n" if python else "\n").join(dict.fromkeys(commands)), language="python" if python else "bash")
 
-    st.download_button("Download all lookups (CSV)", queries.drop(columns=["Requests", "Pages"]).to_csv(index=False), file_name="lookup_queries.csv",
+    st.download_button("Download all lookups (CSV)", queries.drop(columns=["Requests", "Pages", FORMS_COLUMN], errors="ignore").to_csv(index=False), file_name="lookup_queries.csv",
                        mime="text/csv", key="queries_download", help="Every tool, with the full queries and commands")

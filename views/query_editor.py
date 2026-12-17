@@ -38,10 +38,14 @@ def set_query(key, text):
 
 def clear_query(key, header, *also):
     """Clear button callback: the editor goes back to the version line alone, and the `also` keys (the last search's
-    results, the example picked) are dropped."""
+    results) are dropped; an example picker (a key ending in _example) is set to empty, so the browser shows it
+    cleared too."""
     set_query(key, f"{header}\n")
     for name in also:
-        st.session_state.pop(name, None)
+        if str(name).endswith("_example"):
+            st.session_state[name] = ""
+        else:
+            st.session_state.pop(name, None)
 
 
 def query_actions(key, header, search_help, clear_keys=(), search_label="Search"):

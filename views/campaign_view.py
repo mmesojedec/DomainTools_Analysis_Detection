@@ -91,7 +91,9 @@ def _render_graph(correlation):
     shared_only = col1.toggle("Shared artifacts only", value=True, key="graph_shared_only",
                               help="Hide artifacts used by a single domain to focus on overlaps.")
     available = [t for t in NODE_STYLE if t != "Domain" and t in set(artifacts["Type"])]
-    types = col2.multiselect("Artifact types", available, default=available, key="graph_types")
+    types = col2.multiselect("Artifact types", available, key="graph_types", placeholder="Every artifact type",
+                             help="Empty shows every type; a type left out by a filter comes back when it has data "
+                                  "again") or available
     nodes, edges = build_graph_elements(artifacts, shared_only=shared_only, artifact_types=types, domain_cluster=correlation.domain_cluster)
     if nodes.empty:
         st.info("No shared infrastructure between the selected domains. Turn off 'Shared artifacts only' to see each domain's footprint.")

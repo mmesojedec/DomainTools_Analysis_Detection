@@ -22,6 +22,8 @@ RECENT_KEY = "picture_recent"        # the last queries of this session
 BOX_KEY = "picture_box"              # the search box in the status line of the other data pages
 BOX_JUMP_KEY = "picture_box_jump"
 RECENT_MAX = 6
+PICK_KEY = "picture_pick"            # Switch to: any value of the run, applied at once
+RUN_KEY = "picture_run"              # the run the query and the recent list belong to
 QUERY_HELP = ("Any value of the loaded run: a domain or hostname, an IP, a prefix (1.2.3.0/24), a network (AS13335), "
               "a certificate SHA-1 / SHA-256, a JA4X, a public key hash, a name server or mail server, a tracker "
               "code, a registrar or a registration email domain. Case does not matter. Part of a value lists the "
@@ -40,7 +42,7 @@ SEVERITY_COLOURS = {"Critical": "#DC2626", "High": "#EF4444", "Medium-High": "#F
 
 def open_threat_profile(value):
     """Opens the Threat profile on `value`."""
-    navigation.go(PAGE, **{QUERY_KEY: str(value)})
+    navigation.go(PAGE, **{PENDING_KEY: str(value)})
 
 
 def open_button(value, label="Threat profile", key=None, container=None, **kwargs):
@@ -48,7 +50,7 @@ def open_button(value, label="Threat profile", key=None, container=None, **kwarg
     kwargs.setdefault("icon", ":material/travel_explore:")
     kwargs.setdefault("type", "tertiary")
     kwargs.setdefault("help", "Everything the loaded run links to it on one screen (no lookup)")
-    navigation.jump_button(PAGE, label, state={QUERY_KEY: str(value)}, container=container,
+    navigation.jump_button(PAGE, label, state={PENDING_KEY: str(value)}, container=container,
                            button_key=key or f"threat_profile_open::{value}", **kwargs)
 
 
@@ -79,10 +81,27 @@ def _recentre(value):
 
 
 def _picked(key):
-    """A pill row's callback: its pick goes in the query box on this run, and the row is cleared."""
-    value = st.session_state.pop(key, None)
+    """A pill row's or the picker's callback: its pick goes in the query box on this run, and the pick is cleared
+    (set to None rather than dropped, so the browser shows nothing picked and never sends the old pick again)."""
+    value = st.session_state.get(key)
+    st.session_state[key] = None
     if value:
         _recentre(value)
+
+
+def _clear_query():
+    st.session_state[QUERY_KEY] = ""
+    st.session_state.pop(PENDING_KEY, None)
+
+
+def _same_run():
+    """Starts afresh (no profile, no recent values) when another run or dataset is loaded."""
+    marker = st.session_state.get("run_created") or "run"
+    if st.session_state.get(RUN_KEY) != marker:
+        st.session_state[RUN_KEY] = marker
+        if PENDING_KEY not in st.session_state:   # opened on a value from another page: keep that one
+            st.session_state[QUERY_KEY] = ""
+        st.session_state[RECENT_KEY] = []
 
 
 def _node_clicked(key, centres):
@@ -98,16 +117,28 @@ def render_threat_profile(ctx):
     ds, alerts = ctx.ds, getattr(ctx.view, "active", None)
     st.header("Threat profile", help="One value of the run on one screen: what is linked to it, the alerts behind "
                                      "it and when it was seen. " + QUERY_HELP)
+    _same_run()
     if PENDING_KEY in st.session_state:
         st.session_state[QUERY_KEY] = st.session_state.pop(PENDING_KEY)
     links, notes = tp.run_links(ds)
     table = _value_table(ds, links, notes)
-    query = st.text_input("Profile of", key=QUERY_KEY, placeholder="e.g. 45.150.167.82, AS201106, a JA4X, *.domain",
-                          icon=":material/travel_explore:", help=QUERY_HELP).strip()
+    c_query, c_pick = st.columns([3, 2], vertical_alignment="bottom")
+    with c_query, st.container(horizontal=True, vertical_alignment="bottom", gap="small"):
+        query = st.text_input("Profile of", key=QUERY_KEY, placeholder="e.g. 45.150.167.82, AS201106, a JA4X, *.domain",
+                              icon=":material/travel_explore:", help=QUERY_HELP + " Enter applies what you typed.").strip()
+        st.button("Clear", key="picture_clear", on_click=_clear_query, icon=":material/close:", disabled=not query,
+                  help="Empties the box: the run's values to start from are listed")
+    labels = {row["Value"]: f"{row['Value']} · {row['Kind']}" for row in table.to_dict("records")} \
+        if not table.empty else {}
+    if st.session_state.get(PICK_KEY) not in labels:
+        st.session_state[PICK_KEY] = None
+    c_pick.selectbox("Switch to", list(labels), index=None, key=PICK_KEY, format_func=labels.get,
+                     placeholder=f"Pick any of the run's {len(labels):,} values…", on_change=_picked,
+                     args=(PICK_KEY,), help="Type part of a value to find it; picking one opens its profile at once")
     recent = [q for q in st.session_state.get(RECENT_KEY, []) if q != query]
     if recent:
         st.pills("Recent", recent, key="picture_recent_pick", label_visibility="collapsed", on_change=_picked,
-                 args=("picture_recent_pick",))
+                 args=("picture_recent_pick",), help="Profiles opened before in this run")
     if not query:
         _render_examples(table)
         return

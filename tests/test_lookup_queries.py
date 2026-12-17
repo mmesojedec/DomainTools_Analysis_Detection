@@ -62,11 +62,21 @@ def test_certificate_queries_use_the_run_inputs():
     search = by_source(q, "Certificate Search")
     assert search.loc[0, "Query"] == '# CertsQL-1.0\nsubject_organization contains "Acme"'
     assert 'san_dns ends_with ".example.com"' in search.loc[1, "Query"]
-    assert "x-api-key: $DT_CERT_API_KEY" in search.loc[1, "Command"]
+    command = search.loc[1, "Command"]   # the Python SDK command line, then the same request as curl
+    assert command.startswith("domaintools certificates_search -q '# CertsQL-1.0") and "--limit 500" in command
+    assert 'X-Api-Key: ${DT_CERT_API_KEY:-$DT_API_KEY}' in command and command.count("curl ") == 1
+    forms = search.loc[1, "Forms"]
+    assert list(forms) == ["Python SDK CLI", "Python SDK", "curl"]
+    assert "api.certs.certificates_search(" in forms["Python SDK"] and "limit=500" in forms["Python SDK"]
     gap = by_source(q, "Certificate Search (Hostname Gap-Fill)").loc[0, "Query"]
     assert 'san_dns equals "api.example.com"' in gap and 'san_dns equals "*.example.com"' in gap
     events = json.loads(by_source(q, "Cert Events (Hostname)").loc[0, "Query"])
-    assert events == {"start_time": events_start_time(now=CREATED), "hostname": "example.com", "include_subdomains": True}
+    assert events == {"start_time": events_start_time(now=CREATED), "hostname": "example.com", "include_subdomains": True,
+                      "limit": 2500}   # the request as the app sends it
+    hostname_forms = by_source(q, "Cert Events (Hostname)").loc[0, "Forms"]
+    assert "domaintools certificates_events --hostname example.com" in hostname_forms["Python SDK CLI"]
+    assert "--include-subdomains true" in hostname_forms["Python SDK CLI"]
+    assert "include_subdomains=True" in hostname_forms["Python SDK"] and "events/hostname" in hostname_forms["curl"]
     assert json.loads(by_source(q, "Cert Events (Hostname Gap-Fill)").loc[0, "Query"])["include_subdomains"] is False
     assert json.loads(by_source(q, "Cert Events (IP)").loc[0, "Query"])["ip"] == "1.2.3.4"
 
@@ -118,7 +128,7 @@ def test_one_line_flattens_queries_for_tables():
     ]), CREATED)
     flat = dict(zip(q["Source"], q["Query"].map(one_line)))
     assert flat["Certificate Search"] == 'san_dns equals "example.com" · san_dns ends_with ".example.com"'
-    assert flat["Cert Events (Hostname)"] == ("hostname=example.com, include_subdomains=true, "
+    assert flat["Cert Events (Hostname)"] == ("hostname=example.com, include_subdomains=true, limit=2500, "
                                               f"start_time={events_start_time(now=CREATED)}")
     assert flat["DNSDB Scout"] == "*.example.com · example.com"
     assert "\n" not in "".join(flat.values())

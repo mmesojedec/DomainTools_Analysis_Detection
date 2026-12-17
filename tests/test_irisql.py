@@ -68,10 +68,12 @@ def test_costs_and_commands():
     assert irisql.analysis_cost([]) == 0 and irisql.analysis_cost([f"d{i}.com" for i in range(101)]) == 2
     query = irisql.normalize('domain contains "domaintools"')
     cmds = irisql.commands(query, 500, "risk_score")
-    assert cmds["DomainTools Python SDK"].startswith("domaintools iris_investigate --irisql '# IrisQL-1.0")
-    assert "--sort-by risk_score" in cmds["DomainTools Python SDK"] and "$DT_API_KEY" in cmds["curl"]
-    assert "page_size=500&sort_by=risk_score" in cmds["curl"] and "irisql=" in cmds["Python script"]
-    assert "Content-Type" not in cmds["curl"]   # as in the DomainTools IrisQL docs: no content type header
+    assert list(cmds) == ["Python SDK CLI", "Python SDK", "curl"]
+    assert cmds["Python SDK CLI"].startswith("domaintools iris_investigate --irisql '# IrisQL-1.0")
+    assert "--sort-by risk_score" in cmds["Python SDK CLI"] and "$DT_API_KEY" in cmds["curl"]
+    assert "page_size=500&sort_by=risk_score" in cmds["curl"] and "api.iris.iris_investigate(" in cmds["Python SDK"]
+    assert "sort_by='risk_score'" in cmds["Python SDK"] and "domaintools_python_sdk>=1,<2" in cmds["Python SDK"]
+    assert "Content-Type: text/plain" in cmds["curl"]   # as the DomainTools IrisQL docs (December 2026) ask
 
 
 class FakePages:
@@ -134,13 +136,13 @@ class FakeSession:
         return self.response
 
 
-def test_irisql_page_sends_the_query_as_json_content_type(monkeypatch):
+def test_irisql_page_sends_the_query_as_text_plain(monkeypatch):
     session = FakeSession(FakeResponse(200, {"response": {"results": [record("a.com", 1)], "total_count": 1}}))
     monkeypatch.setattr(enrichment, "get_session", lambda: session)
     query = irisql.normalize('domain contains "x"')
     page = enrichment.irisql_page(query, {"page_size": 5}, "secret")
     assert page["total_count"] == 1 and session.sent["data"] == query.encode()
-    assert session.sent["headers"]["Content-Type"] == "application/json"
+    assert session.sent["headers"]["Content-Type"] == "text/plain"
     assert session.sent["headers"]["X-Api-Key"] == "secret" and session.sent["params"] == {"page_size": 5}
 
 

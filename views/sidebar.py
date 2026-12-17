@@ -118,6 +118,7 @@ class LookupSettings:
 ANALYST_KEY = "analyst_mode"
 STICKY_KEYS = (*COLLECTION_DEFAULTS, *(spec.state_key for spec in THRESHOLD_SPECS), ANALYST_KEY, "analysis_window",
                "analysis_window_range", "display_timezone", "use_case", "profile_domain", UNICODE_KEY,
+               "picture_query",   # Threat profile: the value stays when you follow a link and come back
                "irisql_query", "irisql_max_results", "irisql_max_results_mode", "irisql_sort", "irisql_preselect",   # IrisQL search (irisql_view)
                "certsql_query", "certsql_max_results", "certsql_max_results_mode", "certsql_sort", "certsql_sort_order", "certsql_preselect", "certsql_fields",   # CertsQL (certsql_view)
                "irisql_analyze_scope", "certsql_analyze_scope",   # domains / IPs / both (analyze_selection)
@@ -556,6 +557,9 @@ def render_credential_status():
                     f"**API credentials ({found}/{len(services)} services ready{issues})**")
         st.markdown(_credential_matrix_html(overview["matrix"]), unsafe_allow_html=True)
         st.caption(f"{STATUS_LEGEND}  \nChecked in this order: Env (environment variables), TOML (credentials.toml), Files.")
+        from core import cert_sdk
+        st.caption(f":material/terminal: {cert_sdk.transport_note()} IrisQL searches take the same way; Iris "
+                   "Investigate, Domain History and Risk Evidence always use the SDK.")
         for row in services:
             if not row["Found"]:
                 st.caption(f":red[{row['Service']}: no credentials found.]")

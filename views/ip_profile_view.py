@@ -32,12 +32,12 @@ def open_button(address, label="IP profile", key=None, container=None, **kwargs)
     """A button that opens the IP profile on `address` (an IP or a CIDR range)."""
     kwargs.setdefault("icon", ":material/lan:")
     kwargs.setdefault("type", "tertiary")
-    navigation.jump_button("ip_profile", label, state={SELECTED_KEY: str(address)}, container=container,
+    navigation.jump_button("ip_profile", label, state={SELECTED_KEY: str(address), FROM_KEY: "All domains"}, container=container,
                            button_key=key or f"ip_profile_open::{address}", **kwargs)
 
 
 def open_address(address):
-    navigation.go("ip_profile", **{SELECTED_KEY: str(address)})
+    navigation.go("ip_profile", **{SELECTED_KEY: str(address), FROM_KEY: "All domains"})   # the From filter can't hide it
 
 
 def _label(table):
@@ -141,6 +141,14 @@ def _curls(address):
     url = _lookup_urls(address)[0]
     lines.append("# DNSDB: names on it (reverse IP)\ncurl -s -H \"X-API-Key: $DNSDB_API_KEY\" "
                  f"-H 'Accept: application/x-ndjson' '{url}?limit=1000'")
+    if not is_cidr(address):   # Certificate Events take one address
+        from config import CERT_EVENTS_MAX_RECORDS
+        from core import cert_commands
+        from integrations.certificates import EVENTS_PAGE_SIZE, events_start_time
+        body = {"start_time": events_start_time(), "ip": address, "limit": min(EVENTS_PAGE_SIZE, CERT_EVENTS_MAX_RECORDS)}
+        forms = cert_commands.events("ip", body)
+        lines.append("# Certificates seen on it (Certificate Events), DomainTools Python SDK\n"
+                     + forms[cert_commands.SDK_CLI] + "\n# The same request as curl\n" + forms[cert_commands.CURL])
     return "\n\n".join(lines)
 
 

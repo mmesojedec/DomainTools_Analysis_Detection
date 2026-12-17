@@ -93,9 +93,30 @@ def heatmap_figure(alerts):
     return fig, n_domains
 
 
+HEATMAP_GEN_KEY = "alert_heatmap_gen"   # bumped to clear the cell selection (a chart's selection can't be set)
+
+
+def heatmap_key(state=None):
+    state = st.session_state if state is None else state
+    return f"alert_heatmap::{state.get(HEATMAP_GEN_KEY, 0)}"
+
+
+def heatmap_cells(state=None):
+    """How many heatmap points are selected now (0 when none)."""
+    state = st.session_state if state is None else state
+    picked = state.get(heatmap_key(state))
+    selection = (picked or {}).get("selection") if hasattr(picked, "get") else None
+    points = (selection or {}).get("points") if hasattr(selection, "get") else None
+    return len(points or [])
+
+
+def clear_heatmap():
+    st.session_state[HEATMAP_GEN_KEY] = st.session_state.get(HEATMAP_GEN_KEY, 0) + 1
+
+
 def _render_heatmap(alerts):
     fig, n_domains = heatmap_figure(alerts)
-    points = chart(fig, key="alert_heatmap", height=max(300, n_domains * HEATMAP_ROW_PX + 220), selectable=True)
+    points = chart(fig, key=heatmap_key(), height=max(300, n_domains * HEATMAP_ROW_PX + 220), selectable=True)
     selected = set()
     for point in points:
         custom = point.get("customdata") if isinstance(point, dict) else getattr(point, "customdata", None)
@@ -183,7 +204,9 @@ def render_alert_filters(view, selected_cells):
     if THREAT_TYPE_KEY in st.session_state:   # preset by a link from another page: keep what this run still has
         st.session_state[THREAT_TYPE_KEY] = [t for t in st.session_state[THREAT_TYPE_KEY] if t in types]
     with col3:
-        statuses = st.multiselect("Status", STATUSES, default=STATUSES, key="flt_status", help=STATUS_HELP)
+        if not isinstance(st.session_state.get("flt_status"), list):   # every status until narrowed (Reset filters too)
+            st.session_state["flt_status"] = list(STATUSES)
+        statuses = st.multiselect("Status", STATUSES, key="flt_status", help=STATUS_HELP)
     with col4:
         chosen = st.multiselect("Threat type", types, key=THREAT_TYPE_KEY, placeholder="Every threat type")
     with col5:
@@ -206,12 +229,13 @@ def render_alert_filters(view, selected_cells):
 
 def render_first_detected_toggle(view):
     """'Only first detected in this run' checkbox; disabled until an earlier saved run covers these domains."""
+    st.session_state["flt_only_new_applies"] = bool(view.history_runs)   # the toolbar lists it only when it applies
     if not view.history_runs:
-        st.checkbox("Only first detected in this run", value=False, key="flt_only_new", disabled=True,
+        st.checkbox("Only first detected in this run", key="flt_only_new", disabled=True,
                     help="No earlier saved run covers these domains yet; this filter becomes available on the next run.")
         return False
     first_count = int(view.first_detected_mask.sum()) if view.first_detected_mask is not None else 0
-    return st.checkbox(f"Only first detected in this run ({first_count})", value=False, key="flt_only_new",
+    return st.checkbox(f"Only first detected in this run ({first_count})", key="flt_only_new",
                        help=f"Hides detections already seen in any of the {view.history_runs} earlier saved run(s) "
                             "that covered these domains (from any target list).")
 

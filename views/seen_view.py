@@ -11,7 +11,7 @@ from core.persistence import load_all_runs
 from core.run_views import top_shared
 from core.seen import MIN_PARTIAL, RUN, normalize, search, summary
 from views import navigation, ui
-from views.common import chart
+from views.common import chart, selected_rows, selection_key
 from views.history_view import RECENT_PICK_KEY, _list_labels
 from views.sidebar import request_offline_load, start_hunt
 
@@ -124,12 +124,12 @@ def render_sightings(pick_run=None):
     st.caption("Each row is one sighting: the indicator observed in a run or dataset, with the domain it was seen with.")
     picked = st.dataframe(
         frame[SHOWN], hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-        key="seen_table",
+        key=selection_key("seen_table", frame.index),
         column_config={"When": st.column_config.DatetimeColumn("When (UTC)", format="YYYY-MM-DD HH:mm"),
                        "Value": st.column_config.TextColumn(width="medium"),
                        "Alerts on domain": st.column_config.NumberColumn(
                            help="Alerts the run raised on that domain (runs only)")})
-    rows = picked.selection.rows if picked and picked.selection else []
+    rows = selected_rows(picked, frame)
     row = frame.iloc[rows[0] if rows else 0]
     when = f"{row['When']:%Y-%m-%d %H:%M} UTC" if not pd.isna(row["When"]) else "date unknown"
     st.caption(f"Picked: {row['Found in'].lower()} of {md_escape(row['Target list'])} ({when})"

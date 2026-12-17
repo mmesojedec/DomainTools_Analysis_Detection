@@ -93,7 +93,7 @@ Runs & Sightings, tick *Save offline copy*, or *Clear* the box. The sidebar hold
 - **Finds targets with IrisQL**: an Iris Investigate query in IrisQL (`domain contains "domaintools"`) lists the
   matching domains with their risk, dates, registrar and hosting; tick domains and IPs, pick a use case and analyze
   them. The query editor suggests the fields, then only the operators each field accepts, then the value in the right
-  form. The page is split: the query on the left, the same search as curl, SDK command and Python script on the right
+  form. The page is split: the query on the left, the same search as a DomainTools Python SDK command, a script with the SDK (`api.iris` / `api.certs`) and curl on the right
   with a *Last search* card, and the results full width below; *Breakdown* adds tiles (median risk, high-risk, new
   and expiring domains, spread) and charts (risk bands, created per month, concentration on the top IPs and name
   server). Search works on the first click after typing, and Clear empties the query and its results. A watched query,
@@ -131,7 +131,7 @@ Runs & Sightings, tick *Save offline copy*, or *Clear* the box. The sidebar hold
   its monthly quota, or expires within 30 days or has expired; every lookup records the queries it made (Data sources, Runs), sources missing from the account are
   skipped, and the Account page shows DomainTools, DNSDB and VPNDB quotas. Independent sources are collected at the
   same time, each source keeps cached results for its own lifetime, and failed lookups can be retried on their own.
-- **Rebuilds every lookup** as a query or `domaintools` / `bgpdbq` / curl command to re-run in the DomainTools,
+- **Rebuilds every lookup** as a query or a DomainTools Python SDK (`domaintools` command or script) / `bgpdbq` / curl command to re-run in the DomainTools,
   DNSDB, VPNDB and BGPDB tools, and keeps every VPNDB and BGPDB answer as received.
 - **Exports** (*Data → Export & report*) detections, IOCs (CSV / JSON), STIX 2.1 bundles and HTML / Markdown evidence
   reports, and hands IOCs, tables and raw records to other teams as CSV / NDJSON (*Select all* / *Select none*).
@@ -147,6 +147,12 @@ python3 -m venv ~/.venv/dt_analytics_detection
 source ~/.venv/dt_analytics_detection/bin/activate
 pip install -r requirements.txt
 ```
+
+The requirements install the DomainTools Python SDK 1.x (`domaintools_python_sdk`), which replaces the Legacy SDK
+(`domaintools_api`). In an environment that has the Legacy SDK, run `pip uninstall domaintools_api` first: both
+install the `domaintools` module and command ([Moving from the Legacy SDK](docs/INSTALLATION.md#moving-from-the-legacy-sdk)).
+Certificates API and IrisQL requests go through the SDK (`api.certs`, `api.iris`); without it, they go directly over
+HTTPS, the same request as the curl commands the app shows.
 
 Then start the app:
 
@@ -193,8 +199,10 @@ core/
   caa.py                       CAA (RFC 8659) policy parsing and issuer authorization
   intel_data.py                Reference data: CDN ranges, parking/large DNS providers, hosting watchlist, impersonated brands, shared platforms, takeover-prone and dynamic DNS CNAME services, ATT&CK tactics, rule metadata
   cert_inputs.py               Target input recognition, certificate-input CertsQL queries, derived targets
-  irisql.py                    IrisQL page logic: field checks, examples, result tables, the curl command (JSON body)
+  irisql.py                    IrisQL page logic: field checks, examples, result tables, the SDK / curl commands (text/plain body)
   certsql.py                   CertsQL page logic: field catalog checks, examples, certificate / domain / IP tables
+  cert_sdk.py                  Certificates API through the DomainTools Python SDK 1.x (api.certs), direct HTTPS as fallback
+  cert_commands.py             The same Certificates API request as a Python SDK command, SDK script and curl
   dnsdb_search.py              DNSDB page logic: input detection and IP / name checks, request URL, curl / dnsdbq / dnsdbflex / Scout share link, record tables
   ip_profile.py                IP profile data: the run's addresses ranked, and per address its domains, certificates, routing, badges
   address_targets.py           IP and CIDR targets: what each source returned per address or range, the domains found on it
@@ -313,7 +321,7 @@ views/                         One module per page + sidebar, alert tools, certi
   welcome_view.py              First start: the disclaimer, the API credentials, then the check that each key works (Settings can show it again)
   key_check_view.py            Check API keys: run the checks, one line per service, notification (welcome dialog and Settings)
   results_toolbar.py           Results toolbar: window, domains, network (BGPDB origin, VPNDB verdict), hostnames, record types,
-                               alert and threshold filters
+                               alert and threshold filters; each filter in force as a removable chip, Reset filters
   home_view.py                 Start page (Targets box, Save offline copy, Clear and Analyze, use cases, the last run)
   collection_progress.py       Live progress of a collection and the Summary's Lookups of the last Analyze
   run_panel.py                 Run bar: a background run's progress pinned on every page (Details, Stop), Run ready with Open

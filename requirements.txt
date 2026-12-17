@@ -1,5 +1,5 @@
 # DomainTools Analytics & Threat Detection Dashboard
-# Tested with Python 3.14, streamlit 1.66, pandas 3.0, plotly 7.1, domaintools_api 2.10
+# Tested with Python 3.14, streamlit 1.66, pandas 3.0, plotly 7.1, domaintools_python_sdk 1.0
 
 # Core Dashboard & Framework (st.fragment, rerun(scope="fragment"), width="stretch", st.components.v2 for the
 # IrisQL / CertsQL query editor). The editor's CodeMirror 5 is bundled in views/assets/codemirror (MIT), not a package.
@@ -17,9 +17,15 @@ tldextract>=5.1.0
 # Interactive Visualizations & Charts
 plotly>=5.18.0
 
-# HTTP Networking & APIs (DomainTools SDK calls such as domain_history; idna for punycode domain names)
+# HTTP Networking & APIs (idna for punycode domain names; requests for DNSDB, VPNDB, BGPDB, RIPEstat and the direct
+# Certificates API / IrisQL request, the curl fallback)
 requests>=2.31.0
 idna>=3.4
 urllib3>=2.0.0
-domaintools_api>=2.10.0
+
+# DomainTools Python SDK 1.x (Iris Investigate and IrisQL, Domain History, Risk Evidence, Account Information, and the
+# Certificates API through api.certs; its `domaintools` command line). It replaces the Legacy SDK, domaintools_api 2.x:
+# both install the `domaintools` module and command, so run `pip uninstall domaintools_api` first in an existing
+# environment (docs/INSTALLATION.md).
+domaintools_python_sdk>=1,<2
 

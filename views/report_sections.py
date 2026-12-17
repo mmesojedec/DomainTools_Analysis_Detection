@@ -980,7 +980,8 @@ def section_iocs(b, ctx):
 
 
 def section_lookups(b, ctx):
-    queries = build_lookup_queries(ctx.collected, ctx.created)
-    b.section(f"All lookups ({len(queries):,})", "Every lookup the run made, as a query, domaintools CLI or curl "
-                                                 "command to repeat outside the app.")
+    queries = build_lookup_queries(ctx.collected, ctx.created).drop(columns=["Forms"], errors="ignore")
+    b.section(f"All lookups ({len(queries):,})", "Every lookup the run made, as a query and the command to repeat it "
+                                                 "outside the app: the DomainTools Python SDK's `domaintools` command "
+                                                 "and the same request as curl, or the tool's own command.")
     b.table(queries, mono=("Query", "Command"), note_more=False, exact=True)

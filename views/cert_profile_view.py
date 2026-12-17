@@ -100,7 +100,8 @@ def _reset():
 
 def open_button(digest, label="Open in Certificate profile", key=None, container=None, domain=None):
     """A button that opens the Certificate profile on certificate `digest` (listed for `domain` when given)."""
-    state = {SELECTED_KEY: digest, **({DOMAIN_KEY: domain} if domain else {})}
+    state = {SELECTED_KEY: digest, DOMAIN_KEY: domain or "All domains", f"{SHOW_KEY}_status": "Any",
+             f"{SHOW_KEY}_served": False, f"{SHOW_KEY}_roles": []}   # no left-over filter hides it
     navigation.jump_button("cert_profile", label, state=state, container=container,
                            button_key=key or f"cert_profile_open::{digest}", icon=":material/badge:", type="tertiary")
 
@@ -150,8 +151,13 @@ def sources(ds):
 
 
 def _new_source():
-    for key in (SELECTED_KEY, DOMAIN_KEY, *(f"{SHOW_KEY}_{p}" for p in ("status", "served", "roles"))):
-        st.session_state.pop(key, None)
+    """Another source: the first certificate, and the filters at "show everything", set as values (not dropped) so
+    the browser shows them cleared too."""
+    st.session_state.pop(SELECTED_KEY, None)
+    st.session_state[DOMAIN_KEY] = "All domains"
+    st.session_state[f"{SHOW_KEY}_status"] = "Any"
+    st.session_state[f"{SHOW_KEY}_served"] = False
+    st.session_state[f"{SHOW_KEY}_roles"] = []
 
 
 def _lookup(digest):
@@ -166,6 +172,7 @@ def _lookup(digest):
         return
     lookups = [h for h in st.session_state.get(LOOKUPS_KEY) or [] if h.get("sha256") != digest]
     st.session_state[LOOKUPS_KEY] = [*result.data[:1], *lookups]
+    _new_source()   # no filter left over from another source may hide the certificate looked up
     st.session_state[SOURCE_KEY], st.session_state[SELECTED_KEY] = LOOKUPS, digest
 
 
@@ -178,6 +185,11 @@ def _lookup_box(expanded):
                        help="Fetches the certificate from the Certificate API (one request) and lists it under "
                             "*Looked up by SHA-256*; no run needed."):
             _lookup(digest)
+        if valid:
+            from core import cert_commands
+            from views.query_layout import commands_expander
+            query = certsql.normalize(f'sha256 equals "{digest.strip().lower()}"')
+            commands_expander(cert_commands.search(certsql.payload(query, 1)), "cert_profile_lookup")
 
 
 def _certificates(source, ds):
@@ -465,6 +477,13 @@ def _render_served(digest, served):
             for error in look_up_served([digest]):
                 st.error(error, icon=":material/error:")
             st.rerun()
+        from config import CERT_EVENTS_MAX_RECORDS
+        from core import cert_commands
+        from integrations.certificates import EVENTS_PAGE_SIZE, events_start_time
+        from views.query_layout import commands_expander
+        body = {"start_time": events_start_time(), "sha256": digest,
+                "limit": min(EVENTS_PAGE_SIZE, CERT_EVENTS_MAX_RECORDS)}
+        commands_expander(cert_commands.events("sha256", body), f"cert_profile_served_cmd::{digest[:12]}")
     elif served.empty:
         st.caption("No host was seen serving it in the last year.")
     else:

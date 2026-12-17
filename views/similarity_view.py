@@ -102,14 +102,16 @@ def _weights_editor(weights):
     st.caption("How much each group counts (relative). Hover a group for what it compares.")
     changed = {}
     for group in sim.GROUPS:
-        changed[group] = st.slider(group, 0, 50, int(weights.get(group, 0)), 5, key=f"sim_weight::{group}",
-                                   help=sim.GROUP_HELP[group])
+        key = f"sim_weight::{group}"
+        if key not in st.session_state:   # its start value; no value= as well (Streamlit warns on both)
+            st.session_state[key] = int(weights.get(group, 0))
+        changed[group] = st.slider(group, min_value=0, max_value=50, step=5, key=key, help=sim.GROUP_HELP[group])
     if changed != weights:
         st.session_state[WEIGHTS_KEY] = changed
         st.rerun()
     c_reset, c_save = st.columns(2)
-    if c_reset.button("Defaults", key="sim_weights_reset", type="tertiary", icon=":material/restart_alt:"):
-        _set_weights(dict(sim.DEFAULT_WEIGHTS))
+    c_reset.button("Defaults", key="sim_weights_reset", type="tertiary", icon=":material/restart_alt:",
+                   on_click=_set_weights, args=(dict(sim.DEFAULT_WEIGHTS),))
     if c_save.button("Save as default", key="sim_weights_save", type="tertiary", icon=":material/save:",
                      help="Kept in dt_settings.json for the next sessions"):
         save_setting(WEIGHTS_KEY, dict(weights))
@@ -117,10 +119,10 @@ def _weights_editor(weights):
 
 
 def _set_weights(weights):
+    """Button callback (the sliders are drawn already when the button is clicked): the weights and their sliders."""
     st.session_state[WEIGHTS_KEY] = weights
     for group, value in weights.items():
         st.session_state[f"sim_weight::{group}"] = value
-    st.rerun()
 
 
 def _pairs(shown, pairs):
@@ -317,6 +319,6 @@ def _learn(pairs):
     st.markdown(f"Learned from {report['positives'] + report['negatives']} pairs (training accuracy "
                 f"{report['accuracy']:.0f} %).")
     table(frame)
-    if st.button("Use the learned weights", key="sim_use_learned", icon=":material/model_training:", type="primary",
-                 help="For this session; Group weights → Save as default keeps them"):
-        _set_weights({g: int(weights[g]) for g in sim.GROUPS})
+    st.button("Use the learned weights", key="sim_use_learned", icon=":material/model_training:", type="primary",
+              help="For this session; Group weights → Save as default keeps them", on_click=_set_weights,
+              args=({g: int(weights[g]) for g in sim.GROUPS},))

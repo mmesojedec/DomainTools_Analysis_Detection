@@ -213,10 +213,10 @@ def _resolved(ds):
                               f"{int((rows['Collectors'] < res.LOW_VISIBILITY).sum()):,}"),
                       ui.stat("Not looked up yet", f"{len(pending):,}")]))
     picked = st.dataframe(rows, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                          key="bgp_resolved_table", column_config={
+                          key=selection_key("bgp_resolved_table", rows.index), column_config={
                               "Reached By": st.column_config.TextColumn(width="large"),
                               "Warnings": st.column_config.TextColumn(width="large")})
-    chosen = picked.selection.rows if picked and picked.selection else []
+    chosen = selected_rows(picked, rows)
     if chosen:
         from views.ip_profile_view import open_button
         from views.threat_profile_view import open_button as open_threat
@@ -685,10 +685,10 @@ def _registration(ds):
                               share=abuse / len(frame) if len(frame) else None),
                       ui.stat("Registered in the last year", f"{recent:,}", tone="warn" if recent else None)]))
     picked = st.dataframe(frame, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                          key="bgp_registration_table",
+                          key=selection_key("bgp_registration_table", frame.index),
                           column_config={"Registered": st.column_config.DateColumn("Registered", format="YYYY-MM-DD"),
                                          "Abuse Contact": st.column_config.TextColumn(width="medium")})
-    chosen = picked.selection.rows if picked and picked.selection else []
+    chosen = selected_rows(picked, frame)
     if chosen:
         from views.ip_profile_view import open_button
         from views.threat_profile_view import open_button as open_threat

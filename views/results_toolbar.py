@@ -4,8 +4,12 @@ fine-tunes what the pages show from the data already collected, with no new look
 domains, the hosting network (BGPDB origin, VPNDB verdict), a hostname focus, the record types, the alert severities and confidences, and the most used detection
 thresholds. Each change re-runs the detection rules on the loaded data and updates every page.
 
-Every filter lives in session state, so the analysis is built once per app run, before the page draws, and keeps the
-choices while a page without the toolbar is open.
+Every filter lives in its own session-state key (the source of truth), so the analysis is built once per app run,
+before the page draws, and keeps the choices while a page without the toolbar is open. The widgets have keys of their
+own (WIDGET_PREFIX + the filter's key), set from the filter before they are drawn and copied back when changed: a
+widget's state is dropped by Streamlit on pages that do not draw it and can be resent by the browser, so it never
+holds the filter itself. Every filter in force is listed under the toolbar, each with its own remove button, and
+Reset filters clears them all.
 """
 import dataclasses
 from dataclasses import dataclass, field
@@ -25,6 +29,11 @@ from views.idn_display import display_name
 from views.sidebar import _hostname_options, focus_key, is_analyst, render_analysis_window, run_again
 
 SEVERITY_KEY, CONFIDENCE_KEY = "flt_severity", "flt_confidence"
+# The Alerts page's own filters (views.alert_tools): listed under the toolbar on that page, cleared by Reset filters
+ALERT_STATUS_KEY, ALERT_TYPE_KEY, ALERT_SEARCH_KEY, ALERT_NEW_KEY = ("flt_status", "flt_threat_type", "flt_alert_search",
+                                                                     "flt_only_new")
+ALERT_NEW_APPLIES_KEY = "flt_only_new_applies"   # False while no earlier run lets "first detected only" apply
+CERT_FOCUS_KEY = "cert_focus"   # views.ssl_view.CERT_FOCUS_KEY: the Certificates page narrowed to one certificate / JA4X
 # the thresholds analysts change most, in the toolbar's Detection popover; every one is on Settings
 COMMON_THRESHOLDS = ("risk_score", "high_risk_score", "nrd_days", "flux_ips", "entropy")
 SPECS = {spec.key: spec for spec in THRESHOLD_SPECS}
@@ -122,13 +131,44 @@ def filter_options(collected):
     return domains, dh, pdns
 
 
+WIDGET_PREFIX = "w::"   # a filter's widget key: WIDGET_PREFIX + the filter's own key
+
+
 def _keep(key, allowed, default):
-    """The value of filter `key`, limited to `allowed`; re-assigned so it survives pages that do not draw it."""
-    state = st.session_state
-    value = state.get(key, default)
+    """The value of filter `key` (`default` while it was never set), limited to `allowed`. The stored value is left
+    as it is: a value out of `allowed` now (a hostname of a domain filtered out) comes back with its domain."""
+    value = st.session_state.get(key, default)
     allowed = set(allowed)
-    state[key] = [v for v in (value or []) if v in allowed]
-    return state[key]
+    return [v for v in (value or []) if v in allowed]
+
+
+def _store(key):
+    """A filter widget's callback: its value becomes the filter's."""
+    st.session_state[key] = list(st.session_state.get(WIDGET_PREFIX + key) or [])
+
+
+def _filter_select(container, label, options, key, default=(), **kwargs):
+    """A multiselect for filter `key`: drawn from the filter's value (`default` while never set), written back on
+    change. Returns the picked values."""
+    state = st.session_state
+    widget = WIDGET_PREFIX + key
+    value = _keep(key, options, list(default))
+    if state.get(widget) != value:   # before the widget is drawn: setting its state is allowed here
+        state[widget] = value
+    return container.multiselect(label, options, key=widget, on_change=_store, args=(key,), **kwargs)
+
+
+def _clear_button(container, keys, label, button_key, values=None):
+    """Clear inside a filter's popover, when the filter narrows anything."""
+    container.button(label, key=button_key, on_click=_set_filters, args=(values or dict.fromkeys(keys, []),),
+                     icon=":material/filter_alt_off:", type="tertiary")
+
+
+def _set_filters(values):
+    """Callback: sets filters ({key: value}) and drops their widgets' state, so the widgets show the new values."""
+    for key, value in values.items():
+        st.session_state[key] = value
+        st.session_state.pop(WIDGET_PREFIX + key, None)
 
 
 def _focus_options(collected, domains):
@@ -178,14 +218,59 @@ def _changed_thresholds():
     return [spec for spec in THRESHOLD_SPECS if st.session_state.get(spec.state_key, spec.default) != spec.default]
 
 
-def _reset_filters(collected):
+def _reset_filters(collected=None):
+    """Every filter back to showing everything, the default thresholds, no BGP focus (the analysis window stays)."""
+    _set_filters({**dict.fromkeys((domains_key(), dh_key(), pdns_key(), focus_key(), asn_key(), vpndb_key()), []),
+                  SEVERITY_KEY: list(SEVERITY_ORDER), CONFIDENCE_KEY: list(CONFIDENCE_ORDER)})
+    st.session_state.pop(VPNDB_FOCUS_KEY, None)
+    st.session_state.pop(CERT_FOCUS_KEY, None)
+    _clear_alert_page()
+    _reset_thresholds()
+
+
+def _clear_alert_page():
+    """The Alerts page's status, threat type, search and first-detected filters back to everything."""
+    from core.triage import STATUSES
     state = st.session_state
-    for key in (domains_key(), dh_key(), pdns_key(), focus_key(), asn_key(), vpndb_key()):
-        state[key] = []
-    state.pop(VPNDB_FOCUS_KEY, None)
-    state[SEVERITY_KEY], state[CONFIDENCE_KEY] = list(SEVERITY_ORDER), list(CONFIDENCE_ORDER)
-    for spec in THRESHOLD_SPECS:
-        state[spec.state_key] = spec.default
+    state[ALERT_STATUS_KEY], state[ALERT_TYPE_KEY] = list(STATUSES), []
+    state[ALERT_SEARCH_KEY], state[ALERT_NEW_KEY] = "", False
+    from views.alert_tools import clear_heatmap
+    clear_heatmap()
+
+
+def _clear_heatmap():
+    from views.alert_tools import clear_heatmap
+    clear_heatmap()
+
+
+def _alert_statuses():
+    from core.triage import STATUSES
+    return list(STATUSES)
+
+
+def _clear_window():
+    st.session_state["analysis_window"] = DEFAULT_WINDOW
+
+
+def clear_filter(name):
+    """Callback of a chip under the toolbar: removes the one filter `name` (as active_filters names it)."""
+    clearers = {
+        "Window": _clear_window,
+        "Domains": lambda: _set_filters({domains_key(): []}),
+        "Network": lambda: _set_filters({asn_key(): [], vpndb_key(): []}),
+        "Hostnames": lambda: _set_filters({focus_key(): []}),
+        "Record types": lambda: _set_filters({dh_key(): [], pdns_key(): []}),
+        "Alerts": lambda: _set_filters({SEVERITY_KEY: list(SEVERITY_ORDER), CONFIDENCE_KEY: list(CONFIDENCE_ORDER)}),
+        "Detection": _reset_thresholds,
+        "Filtered from BGP": _clear_vpndb_focus,
+        "Alert status": lambda: st.session_state.__setitem__(ALERT_STATUS_KEY, _alert_statuses()),
+        "Threat type": lambda: st.session_state.__setitem__(ALERT_TYPE_KEY, []),
+        "Alert search": lambda: st.session_state.__setitem__(ALERT_SEARCH_KEY, ""),
+        "First detected only": lambda: st.session_state.__setitem__(ALERT_NEW_KEY, False),
+        "Heatmap cells": _clear_heatmap,
+        "Certificate focus": lambda: st.session_state.pop(CERT_FOCUS_KEY, None),
+    }
+    clearers.get(name, lambda: None)()
 
 
 def _reset_thresholds():
@@ -203,62 +288,77 @@ def render_results_toolbar(collected, filters):
     state = st.session_state
     with st.container(horizontal=True, wrap=True, vertical_alignment="bottom", gap="small", key="results_toolbar"):
         render_analysis_window(st, width=190)
-        with st.popover(_count(state[domains_key()], len(all_domains), "Domains"), icon=":material/language:",
+        with st.popover(_count(_keep(domains_key(), all_domains, []), len(all_domains), "Domains"), icon=":material/language:",
                         help="Only these domains (and IP or CIDR targets) on every page"):
-            st.multiselect("Domains", all_domains, key=domains_key(), format_func=display_name,
-                           placeholder=f"All {len(all_domains)} domains")
+            picked = _filter_select(st, "Domains", all_domains, domains_key(), format_func=display_name,
+                                    placeholder=f"All {len(all_domains)} domains")
+            if picked:
+                _clear_button(st, [domains_key()], "Show every domain", "toolbar_clear_domains")
         hostnames = _focus_options(collected, filters.domains)
         if hostnames:
-            focus = state.get(focus_key()) or []
+            focus = [h for hosts in (filters.host_focus or {}).values() for h in hosts]
             with st.popover(f"Hostnames · {len(focus)}" if focus else "Hostnames · all", icon=":material/dns:",
                             help="Focus on chosen hostnames"):
-                st.multiselect(
-                    "Focus on hostnames", hostnames, key=focus_key(), placeholder="All hostnames",
+                initial = [h for hosts in (getattr(collected, "host_focus", None) or {}).values() for h in hosts]
+                picked = _filter_select(
+                    st, "Focus on hostnames", hostnames, focus_key(), default=initial, placeholder="All hostnames",
                     help="Leave empty to analyze every hostname. Choosing hostnames keeps only their passive DNS "
                          "records (and names under them), the certificates covering them and their certificate "
                          "events, for their domains only. Domain History and Iris Investigate (with risk scores) "
                          "stay domain-wide. See Hostname Inventory for every hostname.")
+                if picked:
+                    _clear_button(st, [focus_key()], "Every hostname", "toolbar_clear_hostnames")
         if is_analyst() and (all_dh or all_pdns):
-            picked = len(state[dh_key()] or all_dh) + len(state[pdns_key()] or all_pdns)
+            picked = len(filters.dh_types) + len(filters.pdns_types)
             label = "Record types · all" if picked == len(all_dh) + len(all_pdns) else \
                 f"Record types · {picked} of {len(all_dh) + len(all_pdns)}"
             with st.popover(label, icon=":material/filter_list:",
                             help="Leave record types out of the analysis: alerts, risk, timelines and records"):
                 st.caption("The detection rules, risk scores, charts and Evidence records use only the types kept.")
+                kept = []
                 if all_pdns:
-                    st.multiselect("Passive DNS record types", all_pdns, key=pdns_key(), placeholder="Every type")
+                    kept += _filter_select(st, "Passive DNS record types", all_pdns, pdns_key(), placeholder="Every type")
                 if all_dh:
-                    st.multiselect("Domain History record types", all_dh, key=dh_key(), placeholder="Every type")
+                    kept += _filter_select(st, "Domain History record types", all_dh, dh_key(), placeholder="Every type")
+                if kept:
+                    _clear_button(st, [pdns_key(), dh_key()], "Every record type", "toolbar_clear_types")
         labels, _, by_verdict = network_options(collected)
         if labels or by_verdict:
-            picked = len(state.get(asn_key()) or []) + len(state.get(vpndb_key()) or [])
+            picked = len(_keep(asn_key(), labels, [])) + len(_keep(vpndb_key(), by_verdict, []))
             with st.popover(f"Network · {picked} picked" if picked else "Network · all", icon=":material/hub:",
                             help="Only the domains hosted on chosen networks (BGPDB origin) or with a chosen VPNDB "
                                  "verdict, on every page"):
                 if labels:
-                    st.multiselect("Origin network (BGPDB)", sorted(labels), key=asn_key(), format_func=labels.get,
+                    _filter_select(st, "Origin network (BGPDB)", sorted(labels), asn_key(), format_func=labels.get,
                                    placeholder="Every network",
                                    help="The network that normally announces the domain's hosting IPs. A domain on "
                                         "several networks is kept when any of them is picked")
                 if by_verdict:
-                    st.multiselect("VPNDB verdict", sorted(by_verdict), key=vpndb_key(), placeholder="Every verdict",
+                    _filter_select(st, "VPNDB verdict", sorted(by_verdict), vpndb_key(), placeholder="Every verdict",
                                    help="A domain is kept when any of its checked IPs has a picked verdict (VPN, "
                                         "Tor, Residential proxy, Not anonymous, Not observed, ...)")
                 matching = network_domains(collected, state.get(asn_key()), state.get(vpndb_key()))
                 if matching is not None:
-                    shown = [d for d in (state[domains_key()] or all_domains) if d in matching]
+                    shown = [d for d in (_keep(domains_key(), all_domains, []) or all_domains) if d in matching]
                     if shown:
                         st.caption(f"{len(shown)} domain(s) match: {', '.join(shown[:8])}"
                                    + (" …" if len(shown) > 8 else ""))
                     else:
                         st.warning("No selected domain matches both: the Network filter is not applied.")
                 st.caption("Both picked: a domain must match one network and one verdict.")
+                if picked:
+                    _clear_button(st, [asn_key(), vpndb_key()], "Every network", "toolbar_clear_network")
         narrowed = len(filters.severities) < len(SEVERITY_ORDER) or len(filters.confidences) < len(CONFIDENCE_ORDER)
         with st.popover("Alerts · filtered" if narrowed else "Alerts · all", icon=":material/warning:",
                         help="Alerts shown on Summary, Alerts, Domain profile and exports"):
-            st.multiselect("Severity", SEVERITY_ORDER, key=SEVERITY_KEY, placeholder="No severity picked")
-            st.multiselect("Confidence", CONFIDENCE_ORDER, key=CONFIDENCE_KEY, placeholder="No confidence picked")
+            _filter_select(st, "Severity", SEVERITY_ORDER, SEVERITY_KEY, default=SEVERITY_ORDER,
+                           placeholder="No severity picked")
+            _filter_select(st, "Confidence", CONFIDENCE_ORDER, CONFIDENCE_KEY, default=CONFIDENCE_ORDER,
+                           placeholder="No confidence picked")
             st.caption("Risk scores still count every alert.")
+            if narrowed:
+                _clear_button(st, [], "Every alert", "toolbar_clear_alerts",
+                              {SEVERITY_KEY: list(SEVERITY_ORDER), CONFIDENCE_KEY: list(CONFIDENCE_ORDER)})
         changed = _changed_thresholds()
         with st.popover(f"Detection · {len(changed)} changed" if changed else "Detection · defaults",
                         icon=":material/tune:", help="The most used detection thresholds"):
@@ -336,6 +436,23 @@ def active_filters(collected, filters, state=None, page=None):
     focus = state.get(VPNDB_FOCUS_KEY)
     if focus and (page or current_page()) == "vpndb":
         found.append(("Filtered from BGP", focus.get("label") or "origin networks"))
+    if (page or current_page()) == "alerts":   # the Alerts page's own filters, set there or by a link to it
+        statuses = state.get(ALERT_STATUS_KEY)
+        if isinstance(statuses, list) and len(statuses) < len(_alert_statuses()):
+            found.append(("Alert status", ", ".join(statuses) or "none"))
+        if state.get(ALERT_TYPE_KEY):
+            types = list(state[ALERT_TYPE_KEY])
+            found.append(("Threat type", ", ".join(types[:3]) + (" …" if len(types) > 3 else "")))
+        if str(state.get(ALERT_SEARCH_KEY) or "").strip():
+            found.append(("Alert search", str(state[ALERT_SEARCH_KEY]).strip()))
+        if state.get(ALERT_NEW_KEY) and state.get(ALERT_NEW_APPLIES_KEY, True):   # not while it can't apply
+            found.append(("First detected only", "on"))
+        from views.alert_tools import heatmap_cells
+        if cells := heatmap_cells(state):
+            found.append(("Heatmap cells", f"{cells} selected"))
+    if (page or current_page()) == "certs" and state.get(CERT_FOCUS_KEY):   # set by an indicator's details
+        focus = str(state[CERT_FOCUS_KEY])
+        found.append(("Certificate focus", focus if len(focus) <= 24 else focus[:22] + "…"))
     return found
 
 
@@ -344,9 +461,13 @@ def render_active_filters(collected, filters):
     found = active_filters(collected, filters)
     if not found:
         return
-    with st.container(border=True, horizontal=True, vertical_alignment="center", key="active_filters"):
-        st.markdown(":material/filter_alt: **Filters applied:** "
-                    + " · ".join(f"**{name}:** {md_escape(text)}" for name, text in found))
+    with st.container(border=True, horizontal=True, wrap=True, vertical_alignment="center", gap="small",
+                      key="active_filters"):
+        st.markdown(":material/filter_alt: **Filters applied:**", width="content")
+        for name, text in found:   # one chip per filter: click it to remove that filter only
+            short = text if len(text) <= 60 else text[:58] + "…"
+            st.button(f"{name}: {short}", key=f"toolbar_clear_chip::{name}", on_click=clear_filter, args=(name,),
+                      icon=":material/close:", help=f"Remove this filter ({md_escape(text)})")
         st.button("Reset filters", key="toolbar_reset", on_click=_reset_filters, args=(collected,),
                   icon=":material/filter_alt_off:", type="tertiary",
                   help="Every domain, network, hostname, record type, severity and confidence, the default "

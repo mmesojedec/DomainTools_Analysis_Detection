@@ -78,6 +78,7 @@ def _load_example():
     name = st.session_state.get(EXAMPLE_KEY)
     if name:
         set_query(QUERY_KEY, f"{HEADER}\n{examples()[name]}")
+    st.session_state[EXAMPLE_KEY] = ""   # the picker shows empty again: the same example can be loaded again later
 
 
 SERVED_LOOKUP_MAX = 10   # certificates whose serving hosts one click looks up (one Certificate Events request each)

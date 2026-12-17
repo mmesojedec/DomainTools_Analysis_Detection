@@ -3,13 +3,13 @@ IrisQL search: an Iris Investigate query written in IrisQL (one condition per li
 their records become a domain table and an IP table to pick the targets of an analysis run from.
 """
 import ipaddress
-import json
 import re
 import shlex
 
 import pandas as pd
 
 from config import IRIS_INVESTIGATE_BATCH_SIZE
+from core import cert_commands
 from core.helpers import is_ip_address, normalize_cidr
 from integrations.enrichment import extract_iris_profile, unwrap_value
 
@@ -278,18 +278,24 @@ def analysis_cost(domains):
 
 
 def commands(query, page_size, sort_by=""):
-    """The same search as a DomainTools Python SDK command line, a curl command and a Python script (no credential values)."""
+    """
+    The same search outside the app (no credential values): the DomainTools Python SDK's command line, a script with
+    its Iris client (`api.iris.iris_investigate(irisql=...)`) and curl (the fallback: no SDK needed), each sending the
+    query as text/plain, as the IrisQL documentation asks.
+    """
     params = {"page_size": page_size, **({"sort_by": sort_by} if sort_by else {})}
     flags = f" --page-size {page_size}" + (f" --sort-by {sort_by}" if sort_by else "")
     url = ENDPOINT + "?" + "&".join(f"{k}={v}" for k, v in params.items())
     return {
-        "DomainTools Python SDK": f"domaintools iris_investigate --irisql {shlex.quote(query)}{flags} "
-                           '-u "$DT_API_USERNAME" -k "$DT_API_KEY"',
-        "curl": f"curl -X POST '{url}' \\\n  -H \"X-Api-Key: $DT_API_KEY\" \\\n"
-                f"  --data-binary @- <<'EOF' | jq .\n{query}\nEOF",
-        "Python script": "import json, os\n\nfrom domaintools import API\n\n"
-                      "api = API(os.environ[\"DT_API_USERNAME\"], os.environ[\"DT_API_KEY\"])\n"
-                      f"results = api.iris_investigate(irisql={json.dumps(query)}, "
-                      + ", ".join(f"{k}={json.dumps(v)}" for k, v in params.items()) + ").response()\n"
-                      "print(json.dumps(results, indent=2))",
+        cert_commands.SDK_CLI: f"domaintools iris_investigate --irisql {shlex.quote(query)}{flags} \\\n"
+                               '  -u "$DT_API_USERNAME" -k "$DT_API_KEY" -f json',
+        cert_commands.SDK_PYTHON: "import json, os\n\nfrom domaintools import API   # " + cert_commands.SDK_INSTALL
+                                  + "\n\napi = API(os.environ[\"DT_API_USERNAME\"], os.environ[\"DT_API_KEY\"])\n"
+                                  f"results = api.iris.iris_investigate(\n    irisql={cert_commands.python_text(query)},\n"
+                                  + "".join(f"    {k}={v!r},\n" for k, v in params.items()) + ")\n"
+                                  "print(json.dumps(results.data(), indent=2))\n"
+                                  "# results[\"response\"][\"results\"]; for the next page pass "
+                                  "results[\"response\"][\"position\"] back as position=",
+        cert_commands.CURL: f"curl -X POST '{url}' \\\n  -H \"X-Api-Key: $DT_API_KEY\" -H 'Content-Type: text/plain' \\\n"
+                            f"  --data-binary @- <<'EOF' | jq .\n{query}\nEOF",
     }

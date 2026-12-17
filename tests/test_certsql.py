@@ -147,7 +147,7 @@ def test_tables_follow_the_certificates_ticked_use():
 def test_commands_carry_the_body_and_no_key_value():
     cmds = certsql.commands(certsql.normalize('is_self_signed equals true'), 100, certsql.sort_term("validity_not_after", "asc"))
     assert "${DT_CERT_API_KEY:-$DT_API_KEY}" in cmds["curl"] and '"limit": 100' in cmds["curl"]
-    assert '"field": "validity_not_after"' in cmds["curl"] and "os.environ" in cmds["Python script"]
+    assert '"field": "validity_not_after"' in cmds["curl"] and "os.environ" in cmds["Python (no SDK)"]
     assert certsql.query_cost(1200, 500) == 3
 
 
@@ -307,7 +307,8 @@ def test_picked_fields_are_sent_as_select_in_the_commands():
     query = certsql.normalize("is_self_signed equals true")
     for curl_format in certsql.CURL_FORMATS:
         cmds = certsql.commands(query, 100, None, curl_format, fields=["issuer_country"])
-        assert all('"issuer_country"' in command for command in cmds.values())
+        assert all("issuer_country" in command for command in cmds.values())
+        assert "--select issuer_country" in cmds["Python SDK CLI"] and "select=['issuer_country']" in cmds["Python SDK"]
 
 
 def test_every_catalog_field_can_be_picked_and_select_has_no_repeats():
@@ -348,3 +349,29 @@ def test_fetch_count_is_a_number_or_every_match():
     assert at.session_state["got"] == 200
     at.button_group(key="n_mode").set_value("All matches").run()
     assert at.session_state["got"] == 50000 and not [n for n in at.number_input if n.key == "n"]
+
+
+def test_queries_that_can_never_match_are_caught():
+    def check(body):
+        return certsql.problems(f"# CertsQL-1.0\n{body}")
+
+    # contains on a DNS name matches within one label (API documentation of 2026-12-14)
+    assert "never across a dot" in check('san_dns contains "paypal.co"')[0]
+    assert "never across a dot" in check('san_dns matches_element (\nvalue contains "login.ex"\nAND\nvalue ends_with ".com"\n)')[0]
+    assert check('san_dns contains "login"') == []
+    assert check('subject_common_name contains "acme.com"') == []       # text fields may hold dots
+    # `*` is literal; a leading wildcard label is the one form that means something
+    assert "not a wildcard" in check('san_dns contains "*login*"')[0]
+    assert "not a wildcard" in check('subject_common_name ends_with "*.example.com"')[0]
+    assert check('san_dns begins_with "*."') == []
+    assert check('san_dns equals "*.example.com"') == []
+
+
+def test_new_error_codes_and_service_limits_have_hints():
+    for code in ("too_many_clauses", "too_many_predicates", "list_too_long", "empty_clause", "upstream_error"):
+        assert certsql.error_hint(f"Bad request (HTTP 400): x ({code})"), code
+    quota = certsql.describe_error(503, {"error": {"code": 503, "message": "Requests per minute limit exceeded"}})
+    assert quota.startswith("Service-level limit reached (HTTP 503)")
+    assert "per-minute rate limit" in certsql.error_hint(quota)
+    outage = certsql.describe_error(503, {"error": {"code": "upstream_error", "message": "unavailable"}})
+    assert "temporarily unavailable" in certsql.error_hint(outage)

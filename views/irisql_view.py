@@ -54,6 +54,7 @@ def _load_example():
     name = st.session_state.get(EXAMPLE_KEY)
     if name:
         set_query(QUERY_KEY, f"{HEADER}\n{EXAMPLES[name]}")
+    st.session_state[EXAMPLE_KEY] = ""   # the picker shows empty again: the same example can be loaded again later
 
 
 def _search(query, max_results, sort_by, preselect):

@@ -2,7 +2,7 @@
 The lookups a run made, rebuilt as queries an analyst can paste into the DomainTools and DNSDB tools: CertsQL for
 certificate search, names and record types for DNSDB Scout, domain lists for Iris Investigate, the IrisQL
 search a run's targets were picked from, plus the
-matching `domaintools` CLI command (installed with the DomainTools Python SDK) or curl command. Built from the run's
+matching `domaintools` command of the DomainTools Python SDK 1.x (plus a Python script with the SDK) and curl command. Built from the run's
 Data sources rows with the same query builders the lookups use, so saved and offline runs get the same list.
 """
 import json
@@ -18,6 +18,9 @@ from config import (
     CAA_SUPPLEMENT_FETCH_LIMIT,
     CERT_CTL_LIMIT,
     CERT_EVENTS_LOOKBACK_DAYS,
+    CERT_EVENTS_MAX_RECORDS,
+    CERT_SEARCH_MAX_RECORDS,
+    CERT_SHA256_EVENTS_MAX_RECORDS,
     CERTSQL_PAGE_SIZE,
     CNAME_CHASE_RECORD_LIMIT,
     CNAME_RDATA_RECORD_LIMIT,
@@ -27,6 +30,7 @@ from config import (
     PIVOT_IP_RECORD_LIMIT,
     TXT_SUPPLEMENT_FETCH_LIMIT,
 )
+from core import cert_commands
 from core.cert_inputs import hostname_search_query
 from core.certsql import commands as certsql_commands
 from core.helpers import is_ip_address
@@ -36,7 +40,8 @@ from integrations.bgpdb import COMMANDS as BGPDB_COMMANDS
 from integrations.bgpdb import SOURCE as BGPDB_SOURCE
 from integrations.bgpdb import curl_command as bgpdb_curl
 from integrations.cache import FROM_CACHE
-from integrations.certificates import CERT_API_BASE_URL, build_search_queries, events_start_time
+from integrations.certificates import EVENTS_PAGE_SIZE, build_search_queries, events_start_time
+from integrations.certificates import PAGE_SIZE as SEARCH_PAGE_SIZE
 from integrations.collector import ct_hashes
 from integrations.credentials import vpndb_base_url
 from integrations.dnsdb import (
@@ -48,6 +53,7 @@ from integrations.dnsdb import (
     client_params,
     rdata_url,
 )
+from integrations.domain_history import PAGE_SIZE as HISTORY_PAGE_SIZE
 from integrations.enrichment import iris_batches
 
 LOOKUP_SUFFIXES = (" Lookup", " Supplement")   # record-type lookups (" Supplement": saved before the rename)
@@ -61,14 +67,38 @@ COUNT = re.compile(r"^(\d+) certificates$")
 COUNT_IPS = re.compile(r"^\d+ IP\(s\)$")
 
 
-def _cert_curl(endpoint, payload):
-    return (f"curl -s -X POST {CERT_API_BASE_URL}/{endpoint} -H \"x-api-key: $DT_CERT_API_KEY\" "
-            f"-H 'Content-Type: application/json' -d {shlex.quote(json.dumps(payload))}")
+DT_API_URL = "https://api.domaintools.com/v1"
+FORMS_COLUMN = "Forms"   # {Python SDK CLI, Python SDK, curl} of a DomainTools lookup (not shown in tables or files)
+
+
+def _command(forms):
+    """The Command column of a DomainTools lookup: the Python SDK command line, then the same request as curl."""
+    return forms[cert_commands.SDK_CLI] + "\n" + forms[cert_commands.CURL]
+
+
+def _cert_forms(kind, body):
+    """The commands of one Certificates API request (`kind`: search, or an events kind) from its exact body."""
+    return cert_commands.search(body) if kind == "search" else cert_commands.events(kind, body)
 
 
 def _dt_cli(command, option, value):
     """`domaintools` CLI command; without $DT_API_USERNAME / $DT_API_KEY set, the CLI reads ~/.dtapi."""
     return f'domaintools {command} {option} {shlex.quote(value)} -u "$DT_API_USERNAME" -k "$DT_API_KEY"'
+
+
+def _dt_forms(cli, call, method, path, params):
+    """{Python SDK CLI, Python SDK, curl} of a DomainTools API request: `call` is the SDK method call on `api`,
+    `params` the request's parameters (a POST sends them form-encoded, as the SDK does)."""
+    url = f"{DT_API_URL}/{path}"
+    if method == "POST":
+        data = " ".join(f"--data-urlencode {shlex.quote(f'{k}={v}')}" for k, v in params.items())
+        curl = f"curl -s -X POST '{url}' -H \"X-Api-Key: $DT_API_KEY\" {data} | jq ."
+    else:
+        curl = f"curl -s '{url}?{urlencode(params)}' -H \"X-Api-Key: $DT_API_KEY\" | jq ."
+    script = ("import json, os\n\nfrom domaintools import API   # " + cert_commands.SDK_INSTALL + "\n\n"
+              "api = API(os.environ[\"DT_API_USERNAME\"], os.environ[\"DT_API_KEY\"])\n"
+              f"print(json.dumps(api.{call}.data(), indent=2))")
+    return {cert_commands.SDK_CLI: cli, cert_commands.SDK_PYTHON: script, cert_commands.CURL: curl}
 
 
 def _dnsdb(target, rrtype="ANY", include_wildcard=True, limit=DNSDB_DEFAULT_LIMIT, capped=False):
@@ -87,9 +117,11 @@ def _dnsdb(target, rrtype="ANY", include_wildcard=True, limit=DNSDB_DEFAULT_LIMI
     return f"RRset, type {rrtype}", "\n".join(names), curl
 
 
-def _events(kind, payload, start):
-    body = {"start_time": start, **payload}
-    return f"Certificate Events: {kind}", json.dumps(body, indent=2), _cert_curl(f"events/{kind}", body)
+def _events(kind, payload, start, limit):
+    """(search, query, command, forms) of a Certificate Events request, its body as the app sends it."""
+    body = {"start_time": start, **payload, "limit": min(EVENTS_PAGE_SIZE, limit)}
+    forms = _cert_forms(kind, body)
+    return f"Certificate Events: {kind}", json.dumps(body, indent=2), _command(forms), forms
 
 
 def _vpndb_request(status):
@@ -155,8 +187,8 @@ def bgpdbq_command(query):
     return f"{query} | jq .{note}"
 
 
-def _row(status, tool, search, query, command, target=None, pages=None):
-    return {"Pages": pages, "Source": status["Source"], "Target": target or status["Target"], "Tool": tool, "Search": search,
+def _row(status, tool, search, query, command, forms=None, target=None, pages=None):
+    return {FORMS_COLUMN: forms, "Pages": pages, "Source": status["Source"], "Target": target or status["Target"], "Tool": tool, "Search": search,
             "Query": query, "Command": command, "Status": status["Status"], "Records": status.get("Records", 0),
             "Cached": FROM_CACHE in str(status.get("Detail") or ""),
             "Cached At": pd.to_datetime(status.get("Cached At"), errors="coerce")}
@@ -180,15 +212,22 @@ def build_lookup_queries(collected, created=None):
     for status in statuses:
         source, target = status["Source"], str(status["Target"])
         if source == "Domain History":
-            command = _dt_cli("domain_history", "--query", target) + " --page-size 100"
-            rows.append(_row(status, "DomainTools API", source, target, command))
+            command = _dt_cli("domain_history", "--query", target) + f" --page-size {HISTORY_PAGE_SIZE}"
+            forms = _dt_forms(command, f"domains.domain_history({target!r}, page_size={HISTORY_PAGE_SIZE}, offset=0)",
+                              "GET", "domain-history", {"domain": target, "page_size": HISTORY_PAGE_SIZE, "offset": 0})
+            rows.append(_row(status, "DomainTools API", source, target, command, forms))
         elif source == "Risk Evidence":
-            rows.append(_row(status, "DomainTools API", source, target, _dt_cli("risk_evidence", "--domain", target)))
+            command = _dt_cli("risk_evidence", "--domain", target)
+            forms = _dt_forms(command, f"domains.risk_evidence({target!r})", "GET", "risk/evidence/", {"domain": target})
+            rows.append(_row(status, "DomainTools API", source, target, command, forms))
         elif source == "Iris Investigate":
             batch = next(batches, None)
             if batch:
-                rows.append(_row(status, "Iris Investigate", "Domain list", "\n".join(batch),
-                                 _dt_cli("iris_investigate", "--domains", ",".join(batch)), target=", ".join(batch)))
+                command = _dt_cli("iris_investigate", "--domains", ",".join(batch))
+                forms = _dt_forms(command, f"iris.iris_investigate(domains={list(batch)!r})", "POST", "iris-investigate/",
+                                  {"domain": ",".join(batch)})
+                rows.append(_row(status, "Iris Investigate", "Domain list", "\n".join(batch), command, forms,
+                                 target=", ".join(batch)))
         elif source.startswith("Certificate Search"):
             if target in seed_queries:
                 query = seed_queries[target]
@@ -197,13 +236,17 @@ def build_lookup_queries(collected, created=None):
             else:
                 query = dict(build_search_queries([target])).get(target)
             if query:
-                rows.append(_row(status, "DomainTools Certificates", "CertsQL search", query.strip(),
-                                 _cert_curl("search", {"query_string": query, "limit": 500})))
+                forms = _cert_forms("search", {"query_string": query, "limit": min(SEARCH_PAGE_SIZE,
+                                                                                   CERT_SEARCH_MAX_RECORDS)})
+                rows.append(_row(status, "DomainTools Certificates", "CertsQL search", query.strip(), _command(forms),
+                                 forms))
         elif source.startswith("Cert Events (Hostname"):
             payload = {"hostname": target, "include_subdomains": "Gap-Fill" not in source}
-            rows.append(_row(status, "DomainTools Certificates", *_events("hostname", payload, start)))
+            rows.append(_row(status, "DomainTools Certificates",
+                             *_events("hostname", payload, start, CERT_EVENTS_MAX_RECORDS)))
         elif source == "Cert Events (IP)":
-            rows.append(_row(status, "DomainTools Certificates", *_events("ip", {"ip": target}, start)))
+            rows.append(_row(status, "DomainTools Certificates",
+                             *_events("ip", {"ip": target}, start, CERT_EVENTS_MAX_RECORDS)))
         elif source in ("Cert Events (SHA256)", "CT Log Events"):
             if SHA256.match(target):
                 todo = [(target, status)]
@@ -214,9 +257,10 @@ def build_lookup_queries(collected, created=None):
             for sha, row_status in todo:
                 if source == "CT Log Events":
                     payload = {"sha256": sha, "limit": CERT_CTL_LIMIT}
-                    built = ("Certificate Events: ctl", json.dumps(payload, indent=2), _cert_curl("events/ctl", payload))
+                    forms = _cert_forms("ctl", payload)
+                    built = ("Certificate Events: ctl", json.dumps(payload, indent=2), _command(forms), forms)
                 else:
-                    built = _events("sha256", {"sha256": sha}, start)
+                    built = _events("sha256", {"sha256": sha}, start, CERT_SHA256_EVENTS_MAX_RECORDS)
                 rows.append(_row(row_status, "DomainTools Certificates", *built, target=sha))
         elif source in ("DNSDB Scout", "DNSDB IP Pivot", "DNSDB Hostname Gap-Fill") or source.startswith(CHASE_SOURCE) or \
                 (source.startswith("DNSDB ") and source.endswith(LOOKUP_SUFFIXES)):
@@ -247,21 +291,21 @@ def build_lookup_queries(collected, created=None):
             from core.irisql import similar_query
             query = similar_query(target)
             built = irisql_commands(query, min(TARGET_IRIS_DOMAINS, IRISQL_PAGE_SIZE), "risk_score")
-            rows.append(_row(status, "IrisQL", "IrisQL query (domains on the target)", query,
-                             built["DomainTools Python SDK"] + "\n" + built["curl"]))
+            rows.append(_row(status, "IrisQL", "IrisQL query (domains on the target)", query, _command(built), built))
         elif source == "IrisQL":
             request = status.get("Request") or {}
             if request.get("query"):
                 page_size = min(int(request.get("max_results") or IRISQL_PAGE_SIZE), IRISQL_PAGE_SIZE)
                 built = irisql_commands(request["query"], page_size, request.get("sort_by") or "")
-                rows.append(_row(status, "IrisQL", "IrisQL query", request["query"],
-                                 built["DomainTools Python SDK"] + "\n" + built["curl"], pages=request.get("pages")))
+                rows.append(_row(status, "IrisQL", "IrisQL query", request["query"], _command(built), built,
+                                 pages=request.get("pages")))
         elif source == "CertsQL":
             request = status.get("Request") or {}
             if request.get("query"):
                 limit = min(int(request.get("max_results") or CERTSQL_PAGE_SIZE), CERTSQL_PAGE_SIZE)
-                rows.append(_row(status, "CertsQL", "CertsQL query", request["query"],
-                                 certsql_commands(request["query"], limit, request.get("sort"))["curl"],
+                sort = request.get("sort") if isinstance(request.get("sort"), dict) else None   # older runs: a label
+                built = certsql_commands(request["query"], limit, sort)
+                rows.append(_row(status, "CertsQL", "CertsQL query", request["query"], _command(built), built,
                                  pages=request.get("pages")))
         elif source == SEARCH_SOURCE:   # the DNSDB page search that picked the targets
             from core import dnsdb_search
@@ -285,7 +329,7 @@ def build_lookup_queries(collected, created=None):
                 call, resource, extra = parsed
                 rows.append(_row(status, "RIPEstat", f"{call} lookup", ripestat.request_url(call, resource, **extra),
                                  ripestat.curl_command(call, resource, **extra)))
-    return pd.DataFrame(rows, columns=QUERY_COLUMNS)
+    return pd.DataFrame(rows, columns=QUERY_COLUMNS + [FORMS_COLUMN])
 
 
 def request_counts(queries):

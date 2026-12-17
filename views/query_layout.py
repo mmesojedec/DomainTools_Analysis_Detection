@@ -42,16 +42,40 @@ def fetch_count(container, noun, key, default, limit, every, page_size, request)
                                key=key, label_visibility="collapsed")
 
 
-def code_panel(commands, key, height=CODE_HEIGHT):
-    """The same search outside the app: one tab per command (curl first), each scrolling inside a fixed height."""
-    st.markdown("**The same search outside the app**",
-                help="Built from the query as typed (no request is made). The commands read your key from an "
-                     "environment variable; no credential value is shown.")
-    order = sorted(commands, key=lambda name: (name != "curl", name))
+COMMAND_ORDER = ("Python SDK CLI", "Python SDK", "curl")   # core.cert_commands.ORDER: the SDK first, curl the fallback
+SDK_HELP = ("**Python SDK CLI** / **Python SDK**: the DomainTools Python SDK 1.x (`pip install "
+            "\"domaintools_python_sdk>=1,<2\"`), its `domaintools` command or a script; **curl**: the same request "
+            "without the SDK.")
+
+
+def _ordered(commands):
+    return sorted(commands, key=lambda name: (COMMAND_ORDER.index(name) if name in COMMAND_ORDER else len(COMMAND_ORDER),
+                                              name))
+
+
+def code_panel(commands, key, height=CODE_HEIGHT, title="The same search outside the app"):
+    """The same search outside the app: one tab per command (the Python SDK first, then curl), each scrolling inside
+    a fixed height."""
+    st.markdown(f"**{title}**",
+                help="Built from the request as the app sends it (showing it makes no request). The commands read "
+                     "your key from an environment variable; no credential value is shown. " + SDK_HELP)
+    order = _ordered(commands)
     for tab, name in zip(st.tabs(order, key=f"{key}_code_tabs"), order):
         with tab, st.container(height=height, border=False):
-            python = name == "Python script"
+            python = name.startswith("Python") and "CLI" not in name
             st.code(commands[name], language="python" if python else "bash", wrap_lines=not python)
+
+
+def commands_expander(commands, key, label="The same lookup outside the app"):
+    """A request's commands (Python SDK CLI, Python SDK, curl) in an expander: one tab each, the SDK first."""
+    with st.expander(label, icon=":material/terminal:"):
+        st.caption("Keys come from the environment ($DT_CERT_API_KEY, else $DT_API_KEY); no credential value is "
+                   "shown. " + SDK_HELP)
+        order = _ordered(commands)
+        for tab, name in zip(st.tabs(order, key=f"{key}_cmd_tabs"), order):
+            with tab:
+                python = name.startswith("Python") and "CLI" not in name
+                st.code(commands[name], language="python" if python else "bash", wrap_lines=not python)
 
 
 def last_search_card(state, typed_query, facts, label):

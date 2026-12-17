@@ -6,6 +6,7 @@ import streamlit as st
 
 from core.address_targets import address_targets, names_on, related_domains, target_table
 from views import navigation, ui
+from views.common import selected_rows, selection_key
 from views.hunt_actions import analyze_button
 
 HELP = ("Each IP address or CIDR range you entered, looked up in every source that takes addresses: passive DNS "
@@ -22,11 +23,11 @@ def render_address_targets(ds, targets, high_risk=70):
     ui.section("IP and range targets", help=HELP)
     table = target_table(ds, targets, high_risk)
     picked = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                          key="address_targets_table", column_config={
+                          key=selection_key("address_targets_table", table["Target"]), column_config={
                               "Last Seen": st.column_config.DatetimeColumn(format="YYYY-MM-DD"),
                               "High-risk in Iris": st.column_config.NumberColumn(
                                   help=f"Iris risk score {high_risk} or more")})
-    rows = picked.selection.rows if picked and picked.selection else []
+    rows = selected_rows(picked, table)
     target = table.iloc[rows[0]]["Target"] if rows else table.iloc[0]["Target"]
     st.caption(f"**{target}**" + ("" if rows else " (select a row for another target)"))
     names, iris = st.columns(2)

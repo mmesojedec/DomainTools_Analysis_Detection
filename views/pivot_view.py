@@ -2,7 +2,7 @@
 import streamlit as st
 
 from config import PIVOT_RESULT_LIMIT
-from core.pivots import SIGNALS, build_pivot_ranking, iris_curl, iris_search_params, pivot_domains_frame
+from core.pivots import SIGNALS, build_pivot_ranking, iris_curl, iris_sdk, iris_search_params, pivot_domains_frame
 from integrations.enrichment import fetch_iris_pivot
 from views import ui
 from views.common import metric_slots, selected_rows, selection_key
@@ -111,10 +111,12 @@ def _render_actions(picked):
                        "click again.")
     if searches:
         with st.expander(f"Iris searches for the {len(searches):,} selected value(s)"):
-            st.caption("Iris Investigate search parameters, and the same searches as API calls (credentials from "
-                       "$DT_API_USERNAME / $DT_API_KEY)")
+            st.caption("Iris Investigate search parameters, and the same searches as API calls: with the DomainTools "
+                       "Python SDK, or curl without it (credentials from $DT_API_USERNAME / $DT_API_KEY)")
             st.code("\n".join(searches), language=None)
-            st.code("\n".join(iris_curl(s) for s in searches), language="bash")
+            sdk_tab, curl_tab = st.tabs(["Python SDK", "curl"], key="pivot_command_tabs")
+            sdk_tab.code(iris_sdk(searches, PIVOT_RESULT_LIMIT), language="python")
+            curl_tab.code("\n".join(iris_curl(s, PIVOT_RESULT_LIMIT) for s in searches), language="bash")
 
 
 def _render_results():
